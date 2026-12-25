@@ -31,6 +31,9 @@ export type FakeState = {
   failSet: Error | null;
   failClear: Error | null;
   failStatus: Error | null;
+  historySummary: string;
+  failHistory: Error | null;
+  historyCalls: Array<{ period: string; limit?: number }>;
   httpCalls: number;
   logs: Array<{ level: string; message: string }>;
 };
@@ -41,6 +44,9 @@ export type FakeOptions = {
   currentItem?: QueueItem;
   playback?: PlaybackState;
   status?: Partial<DiscordPresenceHostStatus>;
+  historySummary?: string;
+  failHistory?: Error;
+  historyMissing?: boolean;
 };
 
 export type Harness = {
@@ -118,6 +124,9 @@ export const createHarness = (options: FakeOptions = {}): Harness => {
     failSet: null,
     failClear: null,
     failStatus: null,
+    historySummary: options.historySummary ?? 'All time: 1,250 plays',
+    failHistory: options.failHistory ?? null,
+    historyCalls: [],
     httpCalls: 0,
     logs: [],
   };
@@ -231,6 +240,16 @@ export const createHarness = (options: FakeOptions = {}): Harness => {
           },
         };
 
+  const history = {
+    getSummary: async (period: string, limit?: number) => {
+      state.historyCalls.push({ period, limit });
+      if (state.failHistory) {
+        throw state.failHistory;
+      }
+      return state.historySummary;
+    },
+  };
+
   const api = {
     Settings: settings,
     Playback: playback,
@@ -242,6 +261,7 @@ export const createHarness = (options: FakeOptions = {}): Harness => {
         throw new Error('network is not available to worker plugins');
       },
     },
+    ...(options.historyMissing ? {} : { History: history }),
     ...(discordPresence ? { DiscordPresence: discordPresence } : {}),
   } as unknown as NuclearPluginAPI;
 

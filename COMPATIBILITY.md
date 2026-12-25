@@ -3,8 +3,8 @@
 This repository ships one Sonarium worker plugin (`sonarium-plugin-mobile-rpc`)
 and a set of **separate, optional companion scaffolds** in
 [`integrations/`](./integrations/). The worker plugin itself only supports the
-official Discord Android app through the host's `api.DiscordPresence`
-capability. The companion scaffolds are not part of `plugin.zip`, are not
+official Discord app on desktop and Android through the host's
+`api.DiscordPresence` capability. The companion scaffolds are not part of `plugin.zip`, are not
 loaded or enabled by the main plugin, and are not published anywhere.
 
 Research snapshot: 2026-12-25. Client mods change quickly; verify API names,
@@ -14,7 +14,7 @@ versions and licenses upstream before building or shipping anything.
 
 | Discord client | What it is | Presence mechanism | Main plugin (`api.DiscordPresence`) | Companion integration in this repo | License / caveats |
 | --- | --- | --- | --- | --- | --- |
-| **Official Discord for Android** (`com.discord`) | Official Android client, installed and signed in on the device | Host-side native Discord Social SDK 1.10+ unauthenticated Rich Presence | **Supported** when the Sonarium host build exposes `api.DiscordPresence` and the `discord-presence` permission | None needed; use the main plugin | Official path. No OAuth, user token or `Connect()`. Respect Discord's terms and the host's application id and rate limits. |
+| **Official Discord (desktop and Android)** | Official desktop client or Android `com.discord` app, running/signed in | Desktop: host uses existing Discord IPC. Android: host uses native Discord Social SDK 1.10+ unauthenticated Rich Presence (build-gated; not in 1.0.7 yet) | **Supported** when the Sonarium host build exposes `api.DiscordPresence` and the `discord-presence` permission | None needed; use the main plugin | Official path. No OAuth, user token or `Connect()`. Host application id comes from Sonarium Preferences → Integrations (`integrations.discord.applicationId`). Respect Discord's terms and the host's rate limits. |
 | **Aliucord / Aliucord Manager** | Manager is an installer/patcher for Aliucord (Discord 126.21); Aliucord is a patched Discord client | No public presence/RPC API for another app; Manager itself has no RPC or presence facility | **Not supported** — the host SDK talks to official Discord, not Aliucord's package/process | None possible; see [`integrations/aliucord/README.md`](./integrations/aliucord/README.md) | Aliucord Manager is OSL-3.0, which is incompatible with this repo's AGPL-3.0-only code. Do not copy its code. |
 | **Raincord** (`codeberg.org/raincord/rain`) | Discord Android client mod with built-in plugins | Built-in `richpresence` / `multiscrobbler` plugins dispatch Discord's internal Flux event `LOCAL_ACTIVITY_UPDATE` | **Not supported** — different client package/bundle; no external RPC endpoint | Reference plugin scaffold in [`integrations/raincord/`](./integrations/raincord/README.md). No third-party plugin loader: it must be compiled into the Rain bundle and accepted upstream (PR). | `LICENSE` is MPL-2.0 while `package.json` says `BSD-3-Clause` — flag this discrepancy upstream. Manager/loaders are OSL-3.0. Do **not** use Rain's outbound debugger eval WebSocket as a presence API, and do not copy `richpresence`/`multiscrobbler` code. |
 | **Valenced** (`github.com/Valenced/Valenced`) | Discord Android client mod; unrooted install is package `app.valenced`, rooted builds hook official `com.discord` | In-client external JavaScript plugin SDK (manifest format 1) can dispatch `LOCAL_ACTIVITY_UPDATE` via `@valenced/discord/common/flux` `Dispatcher` | **Not supported** — different package/injected bundle; no public presence API | External JS plugin scaffold in [`integrations/valenced/`](./integrations/valenced/README.md). Polls the loopback bridge and dispatches `LOCAL_ACTIVITY_UPDATE`. | Main/bundle GPL-3.0, patches AGPL-3.0; plugin docs say plugins may use any license. There is **no plugin permission sandbox**: users must trust the plugin. Confirm license with maintainers before publishing. |
@@ -22,11 +22,15 @@ versions and licenses upstream before building or shipping anything.
 
 ## what the host must provide
 
-1. **Official path (main plugin):** a Sonarium Android build exposing
-   `api.DiscordPresence` with `getStatus`, `setNowPlaying`, `clear`, guarded by
-   the `discord-presence` permission, backed by Discord Social SDK 1.10+
-   unauthenticated Rich Presence against the official Discord app. See
-   [HOST_CONTRACT.md](./HOST_CONTRACT.md).
+1. **Official path (main plugin):** a Sonarium desktop or Android build
+   exposing `api.DiscordPresence` with `getStatus`, `setNowPlaying`, `clear`,
+   guarded by the `discord-presence` permission (plus `playback`, `queue` and
+   `history` used by the plugin). Desktop uses existing Discord IPC with
+   Discord running; Android uses the build-gated Discord Social SDK 1.10+
+   unauthenticated Rich Presence against the official Discord app (not in
+   1.0.7 yet). Host is last-writer-wins and `clear()` only clears the current
+   owner; the host application id is configured in Sonarium Preferences →
+   Integrations. See [HOST_CONTRACT.md](./HOST_CONTRACT.md).
 2. **Modded-client path (companion integrations only):** the host must also
    expose an **opt-in loopback HTTP bridge** that reports Sonarium's now-playing
    state as JSON at `GET /api/v1/presence` (default

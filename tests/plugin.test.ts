@@ -5,9 +5,16 @@ import type { NuclearPluginAPI, PlaybackState } from '@nuclearplayer/plugin-sdk'
 import { HOST_UNSUPPORTED_MESSAGE } from '../src/discord';
 import {
   createMobileRpcPlugin,
+  DEFAULT_BUTTON_LABEL,
+  DEFAULT_BUTTON_URL,
   RETRY_INTERVAL_MS,
+  SETTING_BUTTON2_LABEL,
+  SETTING_BUTTON2_URL,
+  SETTING_BUTTON_LABEL,
+  SETTING_BUTTON_URL,
   SETTING_ENABLED,
   SETTING_ENDPOINT,
+  SETTING_SHARE_STATS,
   SETTING_STATUS,
   STATUS_ACTIVE,
   STATUS_DISABLED,
@@ -54,6 +61,11 @@ describe('settings and diagnostics', () => {
       SETTING_ENABLED,
       SETTING_STATUS,
       SETTING_ENDPOINT,
+      SETTING_SHARE_STATS,
+      SETTING_BUTTON_LABEL,
+      SETTING_BUTTON_URL,
+      SETTING_BUTTON2_LABEL,
+      SETTING_BUTTON2_URL,
     ]);
     const enabled = harness.state.definitions.find(
       (definition) => definition.id === SETTING_ENABLED,
@@ -62,6 +74,33 @@ describe('settings and diagnostics', () => {
       kind: 'boolean',
       default: false,
       widget: { type: 'toggle' },
+    });
+    expect(
+      harness.state.definitions.find(
+        (definition) => definition.id === SETTING_SHARE_STATS,
+      ),
+    ).toMatchObject({
+      kind: 'boolean',
+      default: true,
+      widget: { type: 'toggle' },
+    });
+    expect(
+      harness.state.definitions.find(
+        (definition) => definition.id === SETTING_BUTTON_LABEL,
+      ),
+    ).toMatchObject({
+      kind: 'string',
+      default: DEFAULT_BUTTON_LABEL,
+      widget: { type: 'text' },
+    });
+    expect(
+      harness.state.definitions.find(
+        (definition) => definition.id === SETTING_BUTTON_URL,
+      ),
+    ).toMatchObject({
+      kind: 'string',
+      default: DEFAULT_BUTTON_URL,
+      widget: { type: 'text' },
     });
     for (const definition of harness.state.definitions) {
       expect(ALLOWED_WIDGETS).toContain(
@@ -151,6 +190,8 @@ describe('playback transitions', () => {
       title: 'Blue Monday',
       artist: 'New Order',
       album: 'Power, Corruption & Lies',
+      buttons: [{ label: DEFAULT_BUTTON_LABEL, url: DEFAULT_BUTTON_URL }],
+      listeningStats: { summary: '1,250 plays' },
       isPlaying: true,
       positionSeconds: 30,
       durationSeconds: 225,
@@ -187,11 +228,16 @@ describe('playback transitions', () => {
       title: 'Blue Monday',
       artist: 'New Order',
       album: 'Power, Corruption & Lies',
+      buttons: [{ label: DEFAULT_BUTTON_LABEL, url: DEFAULT_BUTTON_URL }],
+      listeningStats: { summary: '1,250 plays' },
       isPlaying: false,
       positionSeconds: 121,
       durationSeconds: 225,
     });
     expect(harness.setting(SETTING_STATUS)).toBe(STATUS_PAUSED);
+    expect(STATUS_PAUSED).toBe(
+      'Paused — showing a fixed elapsed/remaining time.',
+    );
 
     // Resume recomputes startedAt from the current position.
     harness.advance(5_000);
@@ -251,6 +297,202 @@ describe('playback transitions', () => {
     expect(harness.setCalls()).toHaveLength(0);
     expect(harness.clearCalls()).toBe(0);
     expect(harness.setting(SETTING_STATUS)).toBe(STATUS_WAITING);
+  });
+});
+
+describe('presence extras', () => {
+  it('includes valid track artwork, buttons and listening stats', async () => {
+    const harness = createHarness({
+      currentItem: makeQueueItem(
+        'q1',
+        makeTrack({
+          artwork: {
+            items: [
+              { url: 'javascript:alert(1)' },
+              { url: 'https://cdn.example.invalid/cover.jpg' },
+            ],
+          },
+        }),
+      ),
+      playback: PLAYING,
+      historySummary:
+        'All time: 1,250 plays · 42 artists\nTop artist: New Order',
+    });
+    const plugin = createMobileRpcPlugin({ now: () => harness.state.nowMs });
+    await plugin.onEnable!(harness.api);
+    await harness.setEnabled(true);
+    await settle();
+
+    const snapshot = harness.setCalls()[0];
+    expect(snapshot.artworkUrl).toBe(
+      'https://cdn.example.invalid/cover.jpg',
+    );
+    expect(snapshot.buttons).toEqual([
+      { label: DEFAULT_BUTTON_LABEL, url: DEFAULT_BUTTON_URL },
+    ]);
+    expect(snapshot.listeningStats).toEqual({
+      summary: '1,250 plays · 42 artists',
+    });
+    expect(harness.state.historyCalls).toEqual([{ period: 'all', limit: 1 }]);
+    expect('trackUrl' in snapshot).toBe(false);
+    expect(harness.setting(SETTING_STATUS)).toBe(STATUS_ACTIVE);
+  });
+
+  it('omits invalid artwork URLs without failing the presence update', async () => {
+    const harness = createHarness({
+      currentItem: makeQueueItem(
+        'q1',
+        makeTrack({
+          artwork: {
+            items: [
+              { url: 'file:///sdcard/cover.jpg' },
+              { url: 'not a url' },
+            ],
+          },
+        }),
+      ),
+      playback: PLAYING,
+    });
+    const plugin = createMobileRpcPlugin({ now: () => harness.state.nowMs });
+    await plugin.onEnable!(harness.api);
+    await harness.setEnabled(true);
+    await settle();
+
+    expect(harness.setCalls()).toHaveLength(1);
+    expect('artworkUrl' in harness.setCalls()[0]).toBe(false);
+    expect(harness.setting(SETTING_STATUS)).toBe(STATUS_ACTIVE);
+  });
+
+  it('filters button settings and updates presence when they change', async () => {
+    const { harness } = await startPlaying();
+
+    await harness.api.Settings.set(SETTING_BUTTON2_LABEL, 'Second');
+    await harness.api.Settings.set(
+      SETTING_BUTTON2_URL,
+      'https://example.com/two',
+    );
+    await settle();
+    expect(harness.setCalls().at(-1)?.buttons).toEqual([
+      { label: DEFAULT_BUTTON_LABEL, url: DEFAULT_BUTTON_URL },
+      { label: 'Second', url: 'https://example.com/two' },
+    ]);
+
+    await harness.api.Settings.set(SETTING_BUTTON_URL, '');
+    await settle();
+    expect(harness.setCalls().at(-1)?.buttons).toEqual([
+      { label: 'Second', url: 'https://example.com/two' },
+    ]);
+
+    await harness.api.Settings.set(
+      SETTING_BUTTON_URL,
+      'https://example.com/one',
+    );
+    await harness.api.Settings.set(SETTING_BUTTON_LABEL, 'x'.repeat(50));
+    await settle();
+    expect(harness.setCalls().at(-1)?.buttons?.[0]).toEqual({
+      label: 'x'.repeat(32),
+      url: 'https://example.com/one',
+    });
+
+    await harness.api.Settings.set(SETTING_BUTTON_URL, 'javascript:alert(1)');
+    await settle();
+    expect(harness.setCalls().at(-1)?.buttons).toEqual([
+      { label: 'Second', url: 'https://example.com/two' },
+    ]);
+
+    await harness.api.Settings.set(
+      SETTING_BUTTON2_URL,
+      `https://example.com/${'a'.repeat(520)}`,
+    );
+    await settle();
+    expect('buttons' in (harness.setCalls().at(-1) ?? {})).toBe(false);
+    expect(harness.setting(SETTING_STATUS)).toBe(STATUS_ACTIVE);
+  });
+
+  it('respects the stats toggle and ignores History errors silently', async () => {
+    const { harness } = await startPlaying();
+    expect(harness.setCalls()[0].listeningStats).toEqual({
+      summary: '1,250 plays',
+    });
+    const callsBefore = harness.state.historyCalls.length;
+
+    await harness.api.Settings.set(SETTING_SHARE_STATS, false);
+    await settle();
+    expect(
+      'listeningStats' in (harness.setCalls().at(-1) ?? {}),
+    ).toBe(false);
+    expect(harness.state.historyCalls.length).toBe(callsBefore);
+    expect(harness.setting(SETTING_STATUS)).toBe(STATUS_ACTIVE);
+
+    const failing = createHarness({
+      currentItem: makeQueueItem('q1'),
+      playback: PLAYING,
+      failHistory: new Error('history unavailable'),
+    });
+    const failingPlugin = createMobileRpcPlugin({
+      now: () => failing.state.nowMs,
+    });
+    await failingPlugin.onEnable!(failing.api);
+    await failing.setEnabled(true);
+    await settle();
+    expect(failing.setCalls()).toHaveLength(1);
+    expect('listeningStats' in failing.setCalls()[0]).toBe(false);
+    expect(failing.setting(SETTING_STATUS)).toBe(STATUS_ACTIVE);
+    expect(failing.state.logs.some((entry) => entry.level === 'warn')).toBe(
+      false,
+    );
+
+    const missing = createHarness({
+      currentItem: makeQueueItem('q1'),
+      playback: PLAYING,
+      historyMissing: true,
+    });
+    const missingPlugin = createMobileRpcPlugin({
+      now: () => missing.state.nowMs,
+    });
+    await missingPlugin.onEnable!(missing.api);
+    await missing.setEnabled(true);
+    await settle();
+    expect(missing.setCalls()).toHaveLength(1);
+    expect('listeningStats' in missing.setCalls()[0]).toBe(false);
+    expect(missing.setting(SETTING_STATUS)).toBe(STATUS_ACTIVE);
+  });
+
+  it('reports ownership informationally and never shows an ownership error', async () => {
+    const harness = createHarness({
+      currentItem: makeQueueItem('q1'),
+      playback: PLAYING,
+      status: { ownerPluginId: 'other-plugin' },
+    });
+    const plugin = createMobileRpcPlugin({ now: () => harness.state.nowMs });
+    await plugin.onEnable!(harness.api);
+    await harness.setEnabled(true);
+    await settle();
+    expect(harness.setting(SETTING_STATUS)).toBe(STATUS_ACTIVE);
+    expect(harness.setting(SETTING_ENDPOINT)).toContain(
+      'owned by other-plugin',
+    );
+
+    const conflict = createHarness({
+      currentItem: makeQueueItem('q1'),
+      playback: PLAYING,
+      status: { ownerPluginId: 'other-plugin' },
+    });
+    conflict.state.failSet = Object.assign(
+      new Error('Discord presence is owned by another plugin'),
+      { code: 'discord-presence-owned' },
+    );
+    const conflictPlugin = createMobileRpcPlugin({
+      now: () => conflict.state.nowMs,
+    });
+    await conflictPlugin.onEnable!(conflict.api);
+    await conflict.setEnabled(true);
+    await settle();
+    expect(conflict.setting(SETTING_STATUS)).not.toContain(STATUS_ERROR_PREFIX);
+    expect(conflict.setting(SETTING_STATUS)).toBe(STATUS_WAITING);
+    expect(conflict.setting(SETTING_ENDPOINT)).toContain(
+      'owned by other-plugin',
+    );
   });
 });
 

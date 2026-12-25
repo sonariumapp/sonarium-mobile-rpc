@@ -3,17 +3,21 @@ import type {
   NuclearPluginAPI,
   PlaybackState,
   SettingDefinition,
+  SettingValue,
 } from '@nuclearplayer/plugin-sdk';
 
 import {
   buildNowPlayingSnapshot,
+  formatListeningSummary,
   isSamePresence,
   SEEK_TOLERANCE_SECONDS,
+  type DiscordPresenceListeningStats,
   type DiscordPresenceSnapshot,
 } from './activity';
 import {
   describeDiscordEndpoint,
   getDiscordPresenceHost,
+  isDiscordPresenceOwnershipError,
   parseDiscordPresenceStatus,
   PLUGIN_ID,
   unavailableStatusText,
@@ -24,6 +28,14 @@ import {
 export const SETTING_ENABLED = 'enabled';
 export const SETTING_STATUS = 'status';
 export const SETTING_ENDPOINT = 'endpoint';
+export const SETTING_SHARE_STATS = 'shareStats';
+export const SETTING_BUTTON_LABEL = 'buttonLabel';
+export const SETTING_BUTTON_URL = 'buttonUrl';
+export const SETTING_BUTTON2_LABEL = 'button2Label';
+export const SETTING_BUTTON2_URL = 'button2Url';
+
+export const DEFAULT_BUTTON_LABEL = 'Get Sonarium';
+export const DEFAULT_BUTTON_URL = 'https://sonariumapp.github.io/';
 
 export const STATUS_OFF =
   'Off — enable above to share listening activity on Discord.';
@@ -31,7 +43,7 @@ export const STATUS_DISABLED = 'Off — plugin is disabled.';
 export const STATUS_WAITING = 'Ready — waiting for playback.';
 export const STATUS_ACTIVE = 'Active — sharing playback on Discord.';
 export const STATUS_PAUSED =
-  'Paused — Discord presence is held without a timer.';
+  'Paused — showing a fixed elapsed/remaining time.';
 export const STATUS_ERROR_PREFIX = 'Error — ';
 export const RETRY_INTERVAL_MS = 15_000;
 
@@ -40,7 +52,7 @@ export const SETTINGS: SettingDefinition[] = [
     id: SETTING_ENABLED,
     title: 'Share listening activity on Discord',
     description:
-      'Shows the track playing in Sonarium as Discord Rich Presence. Off by default; requires a host build with native Discord RPC support.',
+      'Shows the track playing in Sonarium as Discord Rich Presence. Off by default; requires a Sonarium build with Discord RPC support (desktop or Android).',
     category: 'plugins',
     kind: 'boolean',
     default: false,
@@ -60,11 +72,65 @@ export const SETTINGS: SettingDefinition[] = [
     id: SETTING_ENDPOINT,
     title: 'Discord Rich Presence endpoint',
     description:
-      'Read-only. Host-reported Discord RPC endpoint and connection state.',
+      'Read-only. Host-reported Discord bridge endpoint, connection state and application id.',
     category: 'plugins',
     kind: 'string',
     default: 'Checking host…',
     widget: { type: 'info' },
+  },
+  {
+    id: SETTING_SHARE_STATS,
+    title: 'Share listening stats',
+    description:
+      'Adds a short summary from Sonarium History to the Discord presence when available. Errors are ignored silently.',
+    category: 'plugins',
+    kind: 'boolean',
+    default: true,
+    widget: { type: 'toggle' },
+  },
+  {
+    id: SETTING_BUTTON_LABEL,
+    title: 'Presence button label',
+    description:
+      'Label for the first link button on Discord presence (max 32 characters). Ignored when the URL is empty.',
+    category: 'plugins',
+    kind: 'string',
+    default: DEFAULT_BUTTON_LABEL,
+    maxLength: 32,
+    widget: { type: 'text', placeholder: DEFAULT_BUTTON_LABEL },
+  },
+  {
+    id: SETTING_BUTTON_URL,
+    title: 'Presence button URL',
+    description:
+      'HTTPS link for the first Discord presence button. Leave empty to hide the button.',
+    category: 'plugins',
+    kind: 'string',
+    default: DEFAULT_BUTTON_URL,
+    maxLength: 512,
+    widget: { type: 'text', placeholder: DEFAULT_BUTTON_URL },
+  },
+  {
+    id: SETTING_BUTTON2_LABEL,
+    title: 'Second presence button label',
+    description:
+      'Optional label for a second Discord presence button (max 32 characters).',
+    category: 'plugins',
+    kind: 'string',
+    default: '',
+    maxLength: 32,
+    widget: { type: 'text', placeholder: 'Second button label (optional)' },
+  },
+  {
+    id: SETTING_BUTTON2_URL,
+    title: 'Second presence button URL',
+    description:
+      'Optional HTTPS link for a second Discord presence button. Leave empty to hide the button.',
+    category: 'plugins',
+    kind: 'string',
+    default: '',
+    maxLength: 512,
+    widget: { type: 'text', placeholder: 'https://… (optional)' },
   },
 ];
 
@@ -106,6 +172,11 @@ export const createMobileRpcPlugin = (
   let sharingStarted = false;
   let phase: Phase = 'off';
   let lastError = '';
+  let shareStatsOn = true;
+  let buttonLabel = DEFAULT_BUTTON_LABEL;
+  let buttonUrl = DEFAULT_BUTTON_URL;
+  let button2Label = '';
+  let button2Url = '';
 
   // Incremented on every lifecycle transition and every set, clear or state
   // update that invalidates an in-flight sync.
@@ -122,7 +193,7 @@ export const createMobileRpcPlugin = (
     atMs: number;
   } | null = null;
 
-  let settingUnsub: Subscription | null = null;
+  let settingUnsubs: Subscription[] = [];
   let watcherUnsubs: Subscription[] = [];
   let syncRunning: Promise<void> | null = null;
   let syncRequested = false;
@@ -140,6 +211,77 @@ export const createMobileRpcPlugin = (
       api?.Logger?.[level]?.(`[${PLUGIN_ID}] ${message}`);
     } catch {
       // Logging must never break presence updates.
+    }
+  };
+
+  const resetConfigSettings = (): void => {
+    shareStatsOn = true;
+    buttonLabel = DEFAULT_BUTTON_LABEL;
+    buttonUrl = DEFAULT_BUTTON_URL;
+    button2Label = '';
+    button2Url = '';
+  };
+
+  const readStringSetting = async (
+    currentApi: NuclearPluginAPI,
+    id: string,
+    fallback: string,
+  ): Promise<string> => {
+    try {
+      const value = await currentApi.Settings.get<SettingValue>(id);
+      return typeof value === 'string' ? value : fallback;
+    } catch (error) {
+      log('debug', `could not read the ${id} setting: ${errorMessage(error)}`);
+      return fallback;
+    }
+  };
+
+  const readBooleanSetting = async (
+    currentApi: NuclearPluginAPI,
+    id: string,
+    fallback: boolean,
+  ): Promise<boolean> => {
+    try {
+      const value = await currentApi.Settings.get<SettingValue>(id);
+      return typeof value === 'boolean' ? value : fallback;
+    } catch (error) {
+      log('debug', `could not read the ${id} setting: ${errorMessage(error)}`);
+      return fallback;
+    }
+  };
+
+  const currentButtons = (): Array<{ label: string; url: string }> => [
+    { label: buttonLabel, url: buttonUrl },
+    { label: button2Label, url: button2Url },
+  ];
+
+  type HistorySummaryHost = {
+    getSummary?: (period: string, limit?: number) => Promise<unknown>;
+  };
+
+  /**
+   * Reads and compacts the History summary for presence stats. Every error,
+   * missing API or empty result is treated as "no stats" and never affects the
+   * status line or retry logic.
+   */
+  const readListeningStats = async (
+    currentApi: NuclearPluginAPI,
+  ): Promise<DiscordPresenceListeningStats | undefined> => {
+    if (!shareStatsOn) {
+      return undefined;
+    }
+    try {
+      const history = (
+        currentApi as unknown as { History?: HistorySummaryHost }
+      ).History;
+      if (!history || typeof history.getSummary !== 'function') {
+        return undefined;
+      }
+      const raw = await history.getSummary('all', 1);
+      const summary = formatListeningSummary(raw);
+      return summary ? { summary } : undefined;
+    } catch {
+      return undefined;
     }
   };
 
@@ -230,10 +372,8 @@ export const createMobileRpcPlugin = (
 
   const unsubscribeAll = (): void => {
     const unsubs: Subscription[] = [];
-    if (settingUnsub) {
-      unsubs.push(settingUnsub);
-      settingUnsub = null;
-    }
+    unsubs.push(...settingUnsubs);
+    settingUnsubs = [];
     unsubs.push(...watcherUnsubs);
     watcherUnsubs = [];
     for (const unsubscribe of unsubs) {
@@ -297,6 +437,13 @@ export const createMobileRpcPlugin = (
   };
 
   const setError = async (error: unknown): Promise<void> => {
+    if (isDiscordPresenceOwnershipError(error)) {
+      // Legacy hosts rejected a second writer; the current host is
+      // last-writer-wins. Never surface this as a user-facing error.
+      phase = 'waiting';
+      await publishDiagnostics();
+      return;
+    }
     const message = errorMessage(error) || 'Discord presence update failed.';
     if (message !== lastError) {
       lastError = message;
@@ -328,6 +475,15 @@ export const createMobileRpcPlugin = (
       await publishDiagnostics();
     } catch (error) {
       if (run !== lifecycle) {
+        return;
+      }
+      if (isDiscordPresenceOwnershipError(error)) {
+        presenceWritten = false;
+        lastSent = null;
+        lastAttempt = null;
+        lastError = '';
+        phase = 'waiting';
+        await publishDiagnostics();
         return;
       }
       await setError(error);
@@ -363,10 +519,26 @@ export const createMobileRpcPlugin = (
       return;
     }
 
+    const nowSeconds = Math.floor(now() / 1000);
+    const baseSnapshot = buildNowPlayingSnapshot({
+      track: currentItem?.track,
+      playback,
+      nowSeconds,
+    });
+    if (!baseSnapshot) {
+      await clearPresence(run);
+      return;
+    }
+    const listeningStats = await readListeningStats(currentApi);
+    if (run !== lifecycle || !active || !settingOn || !hostAvailable) {
+      return;
+    }
     const snapshot = buildNowPlayingSnapshot({
       track: currentItem?.track,
       playback,
-      nowSeconds: Math.floor(now() / 1000),
+      nowSeconds,
+      buttons: currentButtons(),
+      listeningStats,
     });
     if (!snapshot) {
       await clearPresence(run);
@@ -403,6 +575,19 @@ export const createMobileRpcPlugin = (
       await publishDiagnostics();
     } catch (error) {
       if (run !== lifecycle) {
+        return;
+      }
+      if (isDiscordPresenceOwnershipError(error)) {
+        log(
+          'info',
+          'Discord presence is currently owned by another plugin; will retry.',
+        );
+        await readHostStatus();
+        if (run !== lifecycle || !active || !settingOn) {
+          return;
+        }
+        phase = 'waiting';
+        await publishDiagnostics();
         return;
       }
       await setError(error);
@@ -502,9 +687,11 @@ export const createMobileRpcPlugin = (
       try {
         await currentHost.clear();
       } catch (error) {
-        // Keep presenceWritten so onDisable/onUnload retries the clear.
-        await setError(error);
-        return;
+        if (!isDiscordPresenceOwnershipError(error)) {
+          // Keep presenceWritten so onDisable/onUnload retries the clear.
+          await setError(error);
+          return;
+        }
       }
     }
     presenceWritten = false;
@@ -525,6 +712,23 @@ export const createMobileRpcPlugin = (
       await startSharing(true);
     } else {
       await stopSharing();
+    }
+  };
+
+  const applyConfigSetting = (id: string, value: unknown): void => {
+    if (id === SETTING_SHARE_STATS) {
+      shareStatsOn = value === true;
+    } else if (id === SETTING_BUTTON_LABEL) {
+      buttonLabel = typeof value === 'string' ? value : '';
+    } else if (id === SETTING_BUTTON_URL) {
+      buttonUrl = typeof value === 'string' ? value : '';
+    } else if (id === SETTING_BUTTON2_LABEL) {
+      button2Label = typeof value === 'string' ? value : '';
+    } else if (id === SETTING_BUTTON2_URL) {
+      button2Url = typeof value === 'string' ? value : '';
+    }
+    if (active && settingOn) {
+      void requestSync();
     }
   };
 
@@ -554,10 +758,12 @@ export const createMobileRpcPlugin = (
       try {
         await currentHost.clear();
       } catch (error) {
-        log(
-          'warn',
-          `could not clear Discord presence while disabling: ${errorMessage(error)}`,
-        );
+        if (!isDiscordPresenceOwnershipError(error)) {
+          log(
+            'warn',
+            `could not clear Discord presence while disabling: ${errorMessage(error)}`,
+          );
+        }
       }
     }
 
@@ -585,8 +791,9 @@ export const createMobileRpcPlugin = (
     lastSent = null;
     lastAttempt = null;
     lastAttemptAt = 0;
-    settingUnsub = null;
+    settingUnsubs = [];
     watcherUnsubs = [];
+    resetConfigSettings();
     diagnostics[SETTING_STATUS] = null;
     diagnostics[SETTING_ENDPOINT] = null;
   };
@@ -609,6 +816,7 @@ export const createMobileRpcPlugin = (
     hostPresent = false;
     hostAvailable = false;
     hostStatus = null;
+    resetConfigSettings();
     diagnostics[SETTING_STATUS] = null;
     diagnostics[SETTING_ENDPOINT] = null;
 
@@ -630,21 +838,58 @@ export const createMobileRpcPlugin = (
       return;
     }
     settingOn = enabled;
+    shareStatsOn = await readBooleanSetting(nextApi, SETTING_SHARE_STATS, true);
+    buttonLabel = await readStringSetting(
+      nextApi,
+      SETTING_BUTTON_LABEL,
+      DEFAULT_BUTTON_LABEL,
+    );
+    buttonUrl = await readStringSetting(
+      nextApi,
+      SETTING_BUTTON_URL,
+      DEFAULT_BUTTON_URL,
+    );
+    button2Label = await readStringSetting(
+      nextApi,
+      SETTING_BUTTON2_LABEL,
+      '',
+    );
+    button2Url = await readStringSetting(nextApi, SETTING_BUTTON2_URL, '');
+    if (!active) {
+      return;
+    }
 
-    try {
-      settingUnsub = nextApi.Settings.subscribe<boolean>(
-        SETTING_ENABLED,
-        (value) => {
-          void onSettingChanged(value).catch((error) =>
-            log(
-              'warn',
-              `could not apply the enabled setting: ${errorMessage(error)}`,
-            ),
-          );
-        },
+    const subscribeSetting = (
+      id: string,
+      listener: (value: unknown) => void,
+    ): void => {
+      try {
+        settingUnsubs.push(
+          nextApi.Settings.subscribe<SettingValue>(id, (value) =>
+            listener(value),
+          ),
+        );
+      } catch (error) {
+        log('warn', `could not watch the ${id} setting: ${errorMessage(error)}`);
+      }
+    };
+
+    subscribeSetting(SETTING_ENABLED, (value) => {
+      void onSettingChanged(value).catch((error) =>
+        log(
+          'warn',
+          `could not apply the enabled setting: ${errorMessage(error)}`,
+        ),
       );
-    } catch (error) {
-      log('warn', `could not watch the enabled setting: ${errorMessage(error)}`);
+    });
+    for (const id of [
+      SETTING_SHARE_STATS,
+      SETTING_BUTTON_LABEL,
+      SETTING_BUTTON_URL,
+      SETTING_BUTTON2_LABEL,
+      SETTING_BUTTON2_URL,
+    ]) {
+      subscribeSetting(id, (value) => applyConfigSetting(id, value));
     }
 
     if (settingOn) {

@@ -119,6 +119,16 @@ export const parseDiscordPresenceStatus = (
   return status;
 };
 
+/** True for the legacy single-owner rejection code; treated as informational. */
+export const isDiscordPresenceOwnershipError = (error: unknown): boolean => {
+  if (!error || typeof error !== 'object') {
+    return false;
+  }
+  return (
+    (error as { code?: unknown }).code === 'discord-presence-owned'
+  );
+};
+
 export const unavailableStatusText = (
   status: DiscordPresenceHostStatus | null,
 ): string => {

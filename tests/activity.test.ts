@@ -2,8 +2,14 @@ import { describe, expect, it } from 'vitest';
 
 import {
   buildNowPlayingSnapshot,
+  formatListeningSummary,
   isSamePresence,
+  MAX_BUTTON_LABEL_LENGTH,
+  MAX_BUTTON_URL_LENGTH,
+  MAX_LISTENING_SUMMARY_LENGTH,
   MAX_PRESENCE_TEXT_LENGTH,
+  normalizePresenceButtons,
+  pickTrackArtworkUrl,
   type DiscordPresenceSnapshot,
   type PresenceTrack,
 } from '../src/activity';
@@ -108,6 +114,110 @@ describe('buildNowPlayingSnapshot', () => {
     expect(snapshot?.album).toHaveLength(MAX_PRESENCE_TEXT_LENGTH);
   });
 
+  it('includes valid track artwork only', () => {
+    expect(
+      pickTrackArtworkUrl({
+        artwork: {
+          items: [
+            { url: 'javascript:alert(1)' },
+            { url: 'https://cdn.example.invalid/cover.jpg' },
+          ],
+        },
+      }),
+    ).toBe('https://cdn.example.invalid/cover.jpg');
+    expect(
+      pickTrackArtworkUrl({
+        artwork: { items: [{ url: 'https://example.com/art.png' }] },
+      }),
+    ).toBe('https://example.com/art.png');
+    expect(
+      pickTrackArtworkUrl({
+        artwork: {
+          items: [
+            { url: 'file:///sdcard/cover.jpg' },
+            { url: 'http://' },
+            { url: null },
+          ],
+        },
+      }),
+    ).toBeUndefined();
+    expect(pickTrackArtworkUrl({ artwork: { items: [] } })).toBeUndefined();
+    expect(pickTrackArtworkUrl({ artwork: null })).toBeUndefined();
+  });
+
+  it('adds validated artwork, buttons and listening stats to the snapshot', () => {
+    const snapshot = buildNowPlayingSnapshot({
+      track: {
+        title: 'Song',
+        artists: [{ name: 'Artist' }],
+        artwork: { items: [{ url: 'https://cdn.example.invalid/art.jpg' }] },
+      },
+      playback: { status: 'playing', seek: 5, duration: 60 },
+      nowSeconds: 1_000,
+      buttons: [
+        { label: '  Get Sonarium  ', url: 'https://sonariumapp.github.io/' },
+        {
+          label: 'y'.repeat(50),
+          url: 'https://example.com/two',
+        },
+        { label: 'Script', url: 'javascript:alert(1)' },
+        { label: 'Duplicate', url: 'https://example.com/ignored-third' },
+      ],
+      listeningStats: {
+        summary: '  1,250   plays  ',
+        totalPlays: 1250,
+        artistPlays: 12.9,
+      },
+    });
+
+    expect(snapshot).toMatchObject({
+      artworkUrl: 'https://cdn.example.invalid/art.jpg',
+      buttons: [
+        { label: 'Get Sonarium', url: 'https://sonariumapp.github.io/' },
+        { label: 'y'.repeat(MAX_BUTTON_LABEL_LENGTH), url: 'https://example.com/two' },
+      ],
+      listeningStats: {
+        summary: '1,250 plays',
+        totalPlays: 1250,
+        artistPlays: 12,
+      },
+    });
+    expect('trackUrl' in snapshot!).toBe(false);
+
+    const truncated = buildNowPlayingSnapshot({
+      track: { title: 'Song', artists: [] },
+      playback: { status: 'playing', seek: 0, duration: 60 },
+      nowSeconds: 1_000,
+      buttons: [
+        {
+          label: 'x'.repeat(50),
+          url: 'https://example.com/one',
+        },
+        { label: 'two', url: 'https://example.com/two' },
+      ],
+    });
+    expect(truncated?.buttons).toEqual([
+      { label: 'x'.repeat(MAX_BUTTON_LABEL_LENGTH), url: 'https://example.com/one' },
+      { label: 'two', url: 'https://example.com/two' },
+    ]);
+
+    const trackUrl = buildNowPlayingSnapshot({
+      track: { title: 'Song', artists: [] },
+      playback: { status: 'paused', seek: 0, duration: 60 },
+      nowSeconds: 1_000,
+      trackUrl: 'https://sonarium.example/track/1',
+    });
+    expect(trackUrl?.trackUrl).toBe('https://sonarium.example/track/1');
+    expect(
+      buildNowPlayingSnapshot({
+        track: { title: 'Song', artists: [] },
+        playback: { status: 'paused', seek: 0, duration: 60 },
+        nowSeconds: 1_000,
+        trackUrl: 'javascript:alert(1)',
+      })?.trackUrl,
+    ).toBeUndefined();
+  });
+
   it('handles non-finite numbers without throwing', () => {
     const snapshot = buildNowPlayingSnapshot({
       track: { title: 'Song', durationMs: Number.NaN },
@@ -126,6 +236,40 @@ describe('buildNowPlayingSnapshot', () => {
       positionSeconds: 0,
       startedAt: 500,
     });
+  });
+});
+
+describe('listening summary and buttons helpers', () => {
+  it('takes the first line after the first colon and clamps to 64 chars', () => {
+    expect(
+      formatListeningSummary(
+        'All time: 1,250 plays · 42 artists\nTop artist: New Order',
+      ),
+    ).toBe('1,250 plays · 42 artists');
+    expect(formatListeningSummary('No colon summary\nSecond line')).toBe(
+      'No colon summary',
+    );
+    expect(formatListeningSummary('Summary:\nFallback line')).toBeUndefined();
+    expect(formatListeningSummary('  \n  ')).toBeUndefined();
+    expect(formatListeningSummary(null)).toBeUndefined();
+    expect(formatListeningSummary(`All time: ${'x'.repeat(100)}`)).toHaveLength(
+      MAX_LISTENING_SUMMARY_LENGTH,
+    );
+  });
+
+  it('filters invalid and extra buttons', () => {
+    expect(
+      normalizePresenceButtons([
+        { label: '', url: 'https://example.com/one' },
+        { label: 'No url', url: '   ' },
+        { label: 'Bad', url: 'ftp://example.com/file' },
+        { label: 'Two', url: 'https://example.com/two' },
+        { label: 'Three', url: 'https://example.com/three' },
+      ]),
+    ).toEqual([
+      { label: 'Sonarium', url: 'https://example.com/one' },
+      { label: 'Two', url: 'https://example.com/two' },
+    ]);
   });
 });
 
@@ -178,6 +322,47 @@ describe('isSamePresence', () => {
     expect(isSamePresence(playing, { ...playing, album: undefined })).toBe(
       false,
     );
+  });
+
+  it('detects artwork, button, track link and listening-stats changes', () => {
+    const withExtras: DiscordPresenceSnapshot = {
+      ...playing,
+      artworkUrl: 'https://cdn.example.invalid/art.jpg',
+      trackUrl: 'https://sonarium.example/track/1',
+      buttons: [{ label: 'Get Sonarium', url: 'https://sonariumapp.github.io/' }],
+      listeningStats: { summary: '1,250 plays' },
+    };
+    expect(isSamePresence(withExtras, { ...withExtras })).toBe(true);
+    expect(
+      isSamePresence(withExtras, {
+        ...withExtras,
+        artworkUrl: 'https://cdn.example.invalid/other.jpg',
+      }),
+    ).toBe(false);
+    expect(
+      isSamePresence(withExtras, {
+        ...withExtras,
+        trackUrl: undefined,
+      }),
+    ).toBe(false);
+    expect(
+      isSamePresence(withExtras, {
+        ...withExtras,
+        buttons: [{ label: 'Other', url: 'https://example.com' }],
+      }),
+    ).toBe(false);
+    expect(
+      isSamePresence(withExtras, {
+        ...withExtras,
+        listeningStats: { summary: '1,251 plays' },
+      }),
+    ).toBe(false);
+    expect(
+      isSamePresence(withExtras, {
+        ...withExtras,
+        listeningStats: undefined,
+      }),
+    ).toBe(false);
   });
 
   it('ignores missing versus empty album and small paused seeks', () => {

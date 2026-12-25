@@ -2,7 +2,8 @@
 
 These folders are **separate, optional scaffolds** for Discord Android client
 mods that cannot be reached through the host's official
-`api.DiscordPresence` / Discord Social SDK path. They are not bundled into
+`api.DiscordPresence` path (desktop Discord IPC / Android Discord Social SDK).
+They are not bundled into
 `dist/sonarium-plugin-mobile-rpc/0.1.0/plugin.zip`, are not loaded by the main
 plugin, and are not published or verified on real devices.
 

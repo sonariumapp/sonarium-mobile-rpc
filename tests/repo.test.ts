@@ -28,16 +28,17 @@ describe('repository', () => {
   it('has a valid sonarium plugin manifest', () => {
     const manifest = JSON.parse(read('package.json'));
     expect(manifest.name).toBe(PLUGIN_ID);
-    expect(manifest.version).toBe('0.1.0');
+    expect(manifest.version).toBe('0.1.1');
     expect(manifest.license).toBe('AGPL-3.0-only');
     expect(manifest.main).toBe('src/index.ts');
     expect(manifest.nuclear.displayName).toBe('Discord Rich Presence');
     expect(manifest.nuclear.categories).toEqual(['other']);
-    expect(manifest.nuclear.platforms).toEqual(['android']);
+    expect(manifest.nuclear.platforms).toEqual(['desktop', 'android']);
     expect(manifest.nuclear.permissions).toEqual([
       DISCORD_PRESENCE_PERMISSION,
       'playback',
       'queue',
+      'history',
     ]);
     expect(
       manifest.nuclear.permissions.some((permission: string) =>

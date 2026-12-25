@@ -1,7 +1,7 @@
 {
   "name": "sonarium-plugin-mobile-rpc",
-  "version": "0.1.0",
-  "description": "Discord Rich Presence for Sonarium on Android through the host's native Discord Social SDK bridge.",
+  "version": "0.1.1",
+  "description": "Discord Rich Presence for Sonarium on desktop and Android through the host's native Discord bridge.",
   "author": "Sonarium",
   "license": "AGPL-3.0-only",
   "type": "module",
@@ -21,14 +21,17 @@
       "discord",
       "rich-presence",
       "presence",
-      "android"
+      "android",
+      "desktop"
     ],
     "permissions": [
       "discord-presence",
       "playback",
-      "queue"
+      "queue",
+      "history"
     ],
     "platforms": [
+      "desktop",
       "android"
     ]
   },
