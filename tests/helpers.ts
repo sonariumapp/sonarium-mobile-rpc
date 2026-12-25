@@ -14,6 +14,22 @@ export type HostCall =
   | { method: 'setNowPlaying'; snapshot: DiscordPresenceSnapshot }
   | { method: 'clear' };
 
+export type FakeHttpRequest = {
+  url: string;
+  method: string;
+  headers: Record<string, string>;
+  body?: string;
+};
+
+export type FakeHttpResult = {
+  status?: number;
+  body?: unknown;
+};
+
+export type FakeHttpResponder = (
+  request: FakeHttpRequest,
+) => FakeHttpResult | Promise<FakeHttpResult>;
+
 export type FakeState = {
   nowMs: number;
   definitions: SettingDefinition[];
@@ -35,6 +51,8 @@ export type FakeState = {
   failHistory: Error | null;
   historyCalls: Array<{ period: string; limit?: number }>;
   httpCalls: number;
+  httpRequests: FakeHttpRequest[];
+  httpResponder: FakeHttpResponder | null;
   logs: Array<{ level: string; message: string }>;
 };
 
@@ -47,6 +65,7 @@ export type FakeOptions = {
   historySummary?: string;
   failHistory?: Error;
   historyMissing?: boolean;
+  httpResponder?: FakeHttpResponder;
 };
 
 export type Harness = {
@@ -128,6 +147,8 @@ export const createHarness = (options: FakeOptions = {}): Harness => {
     failHistory: options.failHistory ?? null,
     historyCalls: [],
     httpCalls: 0,
+    httpRequests: [],
+    httpResponder: options.httpResponder ?? null,
     logs: [],
   };
 
@@ -256,9 +277,46 @@ export const createHarness = (options: FakeOptions = {}): Harness => {
     Queue: queue,
     Logger: logger,
     Http: {
-      fetch: async () => {
+      fetch: async (
+        input: string | URL,
+        init?: {
+          method?: string;
+          headers?: Record<string, string>;
+          body?: string;
+        },
+      ) => {
         state.httpCalls += 1;
-        throw new Error('network is not available to worker plugins');
+        const url =
+          typeof input === 'string'
+            ? input
+            : input instanceof URL
+              ? input.toString()
+              : String(input);
+        const method = (init?.method ?? 'GET').toUpperCase();
+        const headers: Record<string, string> = {};
+        for (const [key, value] of Object.entries(init?.headers ?? {})) {
+          headers[key] = String(value);
+        }
+        const body = typeof init?.body === 'string' ? init.body : undefined;
+        const request: FakeHttpRequest = { url, method, headers, body };
+        state.httpRequests.push(request);
+        if (!state.httpResponder) {
+          throw new Error('network is not available to worker plugins');
+        }
+        const result = await state.httpResponder(request);
+        const status = result.status ?? 200;
+        const text =
+          result.body === undefined
+            ? ''
+            : typeof result.body === 'string'
+              ? result.body
+              : JSON.stringify(result.body);
+        return {
+          ok: status >= 200 && status < 300,
+          status,
+          json: async () => JSON.parse(text),
+          text: async () => text,
+        };
       },
     },
     ...(options.historyMissing ? {} : { History: history }),

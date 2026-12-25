@@ -1,7 +1,7 @@
 {
   "name": "sonarium-plugin-mobile-rpc",
-  "version": "0.1.1",
-  "description": "Discord Rich Presence for Sonarium on desktop and Android through the host's native Discord bridge.",
+  "version": "0.2.0",
+  "description": "Sonarium Mobile RPC: Discord Rich Presence and Fluxer/Stoat custom status for Sonarium on Android.",
   "author": "Sonarium",
   "license": "AGPL-3.0-only",
   "type": "module",
@@ -13,7 +13,7 @@
     "check": "npm run type-check && npm test && npm run build"
   },
   "nuclear": {
-    "displayName": "Discord Rich Presence",
+    "displayName": "Sonarium Mobile RPC",
     "categories": [
       "other"
     ],
@@ -22,16 +22,17 @@
       "rich-presence",
       "presence",
       "android",
-      "desktop"
+      "fluxer",
+      "stoat"
     ],
     "permissions": [
       "discord-presence",
       "playback",
       "queue",
-      "history"
+      "history",
+      "network:fluxer.com,*.fluxer.com,fluxer.app,api.fluxer.app,api.stoat.chat"
     ],
     "platforms": [
-      "desktop",
       "android"
     ]
   },

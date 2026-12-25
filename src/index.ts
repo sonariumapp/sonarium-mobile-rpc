@@ -24,6 +24,15 @@ import {
   type DiscordPresenceHost,
   type DiscordPresenceHostStatus,
 } from './discord';
+import {
+  createFluxerProvider,
+  createStoatProvider,
+  type HttpFetch,
+  type HttpResponseLike,
+  type PresenceProvider,
+} from './providers';
+export { toOrpMusicPresence, ORP_MUSIC_TYPE, ORP_SONARIUM_PROVIDER } from './orp';
+export type { OrpMusicPresence, OrpMusicPresenceOptions } from './orp';
 
 export const SETTING_ENABLED = 'enabled';
 export const SETTING_STATUS = 'status';
@@ -33,9 +42,21 @@ export const SETTING_BUTTON_LABEL = 'buttonLabel';
 export const SETTING_BUTTON_URL = 'buttonUrl';
 export const SETTING_BUTTON2_LABEL = 'button2Label';
 export const SETTING_BUTTON2_URL = 'button2Url';
+export const SETTING_FLUXER_ENABLED = 'fluxerEnabled';
+export const SETTING_FLUXER_TOKEN = 'fluxerToken';
+export const SETTING_FLUXER_STATUS = 'fluxerStatus';
+export const SETTING_STOAT_ENABLED = 'stoatEnabled';
+export const SETTING_STOAT_TOKEN = 'stoatToken';
+export const SETTING_STOAT_STATUS = 'stoatStatus';
 
 export const DEFAULT_BUTTON_LABEL = 'Get Sonarium';
 export const DEFAULT_BUTTON_URL = 'https://sonariumapp.github.io/';
+export const FLUXER_STATUS_OFF =
+  'Off — enable above and enter a Fluxer session token.';
+export const STOAT_STATUS_OFF =
+  'Off — enable above and enter a Stoat session token.';
+export const PROVIDER_TOKEN_WARNING =
+  'Uses a user session token with full account access. Stored in plugin settings as plaintext; never logged. A host vault is future work.';
 
 export const STATUS_OFF =
   'Off — enable above to share listening activity on Discord.';
@@ -52,7 +73,7 @@ export const SETTINGS: SettingDefinition[] = [
     id: SETTING_ENABLED,
     title: 'Share listening activity on Discord',
     description:
-      'Shows the track playing in Sonarium as Discord Rich Presence. Off by default; requires a Sonarium build with Discord RPC support (desktop or Android).',
+      'Shows the track playing in Sonarium as Discord Rich Presence. Off by default; requires a Sonarium Android build with host Discord RPC support.',
     category: 'plugins',
     kind: 'boolean',
     default: false,
@@ -132,6 +153,64 @@ export const SETTINGS: SettingDefinition[] = [
     maxLength: 512,
     widget: { type: 'text', placeholder: 'https://… (optional)' },
   },
+  {
+    id: SETTING_FLUXER_ENABLED,
+    title: 'Share custom status on Fluxer',
+    description:
+      'Updates your Fluxer custom status from Sonarium playback. This is a custom status, not Rich Presence. Off by default.',
+    category: 'plugins',
+    kind: 'boolean',
+    default: false,
+    widget: { type: 'toggle' },
+  },
+  {
+    id: SETTING_FLUXER_TOKEN,
+    title: 'Fluxer session token',
+    description: `Fluxer user session token (starts with flx_). ${PROVIDER_TOKEN_WARNING}`,
+    category: 'plugins',
+    kind: 'string',
+    default: '',
+    widget: { type: 'password', placeholder: 'flx_…' },
+  },
+  {
+    id: SETTING_FLUXER_STATUS,
+    title: 'Fluxer custom status',
+    description:
+      'Read-only. Fluxer custom-status state and last safe error (never shows the token).',
+    category: 'plugins',
+    kind: 'string',
+    default: FLUXER_STATUS_OFF,
+    widget: { type: 'info' },
+  },
+  {
+    id: SETTING_STOAT_ENABLED,
+    title: 'Share custom status on Stoat',
+    description:
+      'Updates your Stoat custom status from Sonarium playback. This is a custom status, not Rich Presence. Off by default.',
+    category: 'plugins',
+    kind: 'boolean',
+    default: false,
+    widget: { type: 'toggle' },
+  },
+  {
+    id: SETTING_STOAT_TOKEN,
+    title: 'Stoat session token',
+    description: `Stoat user session token. ${PROVIDER_TOKEN_WARNING}`,
+    category: 'plugins',
+    kind: 'string',
+    default: '',
+    widget: { type: 'password', placeholder: 'Session token' },
+  },
+  {
+    id: SETTING_STOAT_STATUS,
+    title: 'Stoat custom status',
+    description:
+      'Read-only. Stoat custom-status state and last safe error (never shows the token).',
+    category: 'plugins',
+    kind: 'string',
+    default: STOAT_STATUS_OFF,
+    widget: { type: 'info' },
+  },
 ];
 
 type Phase = 'off' | 'waiting' | 'active' | 'paused' | 'error';
@@ -140,6 +219,15 @@ type InfoSettingId = typeof SETTING_STATUS | typeof SETTING_ENDPOINT;
 
 export type MobileRpcOptions = {
   now?: () => number;
+  setTimer?: (fn: () => void, ms: number) => unknown;
+  clearTimer?: (id: unknown) => void;
+};
+
+type ProviderId = 'fluxer' | 'stoat';
+type ProviderSlot = {
+  provider: PresenceProvider | null;
+  token: string;
+  generation: number;
 };
 
 const errorMessage = (error: unknown): string => {
@@ -160,6 +248,11 @@ export const createMobileRpcPlugin = (
   options: MobileRpcOptions = {},
 ): NuclearPlugin => {
   const now = options.now ?? (() => Date.now());
+  const providerTimers = {
+    now,
+    ...(options.setTimer ? { setTimer: options.setTimer } : {}),
+    ...(options.clearTimer ? { clearTimer: options.clearTimer } : {}),
+  };
 
   let api: NuclearPluginAPI | null = null;
   let host: DiscordPresenceHost | null = null;
@@ -177,6 +270,15 @@ export const createMobileRpcPlugin = (
   let buttonUrl = DEFAULT_BUTTON_URL;
   let button2Label = '';
   let button2Url = '';
+  let fluxerEnabled = false;
+  let fluxerToken = '';
+  let stoatEnabled = false;
+  let stoatToken = '';
+  const providerSlots: Record<ProviderId, ProviderSlot> = {
+    fluxer: { provider: null, token: '', generation: 0 },
+    stoat: { provider: null, token: '', generation: 0 },
+  };
+  let lastPresenceSnapshot: DiscordPresenceSnapshot | null = null;
 
   // Incremented on every lifecycle transition and every set, clear or state
   // update that invalidates an in-flight sync.
@@ -220,6 +322,84 @@ export const createMobileRpcPlugin = (
     buttonUrl = DEFAULT_BUTTON_URL;
     button2Label = '';
     button2Url = '';
+    fluxerEnabled = false;
+    fluxerToken = '';
+    stoatEnabled = false;
+    stoatToken = '';
+  };
+
+  const providerEnabled = (id: ProviderId): boolean =>
+    id === 'fluxer' ? fluxerEnabled : stoatEnabled;
+  const providerTokenValue = (id: ProviderId): string =>
+    id === 'fluxer' ? fluxerToken : stoatToken;
+  const providerOffStatus = (id: ProviderId): string =>
+    id === 'fluxer' ? FLUXER_STATUS_OFF : STOAT_STATUS_OFF;
+  const providerStatusSettingId = (id: ProviderId): string =>
+    id === 'fluxer' ? SETTING_FLUXER_STATUS : SETTING_STOAT_STATUS;
+
+  const providersWanted = (): boolean =>
+    (fluxerEnabled && fluxerToken.trim().length > 0) ||
+    (stoatEnabled && stoatToken.trim().length > 0);
+
+  const getHttpFetch = (): HttpFetch | null => {
+    const currentApi = api;
+    if (!currentApi) {
+      return null;
+    }
+    const http = (
+      currentApi as unknown as {
+        Http?: { fetch?: unknown };
+      }
+    ).Http;
+    if (!http || typeof http.fetch !== 'function') {
+      return null;
+    }
+    const fetchFn = http.fetch as HttpFetch;
+    return (url, init) =>
+      fetchFn.call(http, url, init) as Promise<HttpResponseLike>;
+  };
+
+  const setProviderStatus = async (
+    id: ProviderId,
+    text: string,
+  ): Promise<void> => {
+    const currentApi = api;
+    if (!active || !currentApi) {
+      return;
+    }
+    try {
+      await currentApi.Settings.set(providerStatusSettingId(id), text);
+    } catch (error) {
+      log(
+        'debug',
+        `could not write the ${id} status setting: ${errorMessage(error)}`,
+      );
+    }
+  };
+
+  const createProvider = (id: ProviderId): PresenceProvider | null => {
+    const http = getHttpFetch();
+    if (!http) {
+      return null;
+    }
+    const providerOptions = {
+      http,
+      ...providerTimers,
+      logger: {
+        debug: (message: string) => log('debug', message),
+        info: (message: string) => log('info', message),
+        warn: (message: string) => log('warn', message),
+        error: (message: string) => log('warn', message),
+      },
+      onStatus: (text: string) => {
+        if (active) {
+          void setProviderStatus(id, text);
+        }
+      },
+    };
+    return id === 'fluxer'
+      ? createFluxerProvider(providerOptions)
+      : createStoatProvider(providerOptions);
   };
 
   const readStringSetting = async (
@@ -358,6 +538,10 @@ export const createMobileRpcPlugin = (
     }
   };
 
+  const needsPlaybackWatchers = (): boolean =>
+    active &&
+    ((settingOn && host !== null && hostAvailable) || providersWanted());
+
   const unsubscribeWatchers = (): void => {
     const unsubs = watcherUnsubs;
     watcherUnsubs = [];
@@ -368,6 +552,39 @@ export const createMobileRpcPlugin = (
         // Best-effort cleanup.
       }
     }
+  };
+
+  const ensureWatchers = async (): Promise<boolean> => {
+    const currentApi = api;
+    if (!active || !currentApi || !needsPlaybackWatchers()) {
+      return false;
+    }
+    if (watcherUnsubs.length === 0) {
+      try {
+        watcherUnsubs.push(
+          currentApi.Playback.subscribe((state) => {
+            if (active && needsPlaybackWatchers() && playbackChanged(state)) {
+              void requestSync();
+            }
+          }),
+        );
+        watcherUnsubs.push(
+          currentApi.Queue.subscribeToCurrentItem(() => {
+            if (active && needsPlaybackWatchers()) {
+              void requestSync();
+            }
+          }),
+        );
+      } catch (error) {
+        log(
+          'warn',
+          `could not subscribe to playback and queue state: ${errorMessage(error)}`,
+        );
+        unsubscribeWatchers();
+        return false;
+      }
+    }
+    return true;
   };
 
   const unsubscribeAll = (): void => {
@@ -490,13 +707,26 @@ export const createMobileRpcPlugin = (
     }
   };
 
+  const notifyProviders = (snapshot: DiscordPresenceSnapshot | null): void => {
+    lastPresenceSnapshot = snapshot;
+    const fluxer = providerSlots.fluxer.provider;
+    if (fluxer) {
+      fluxer.setPresence(snapshot);
+    }
+    const stoat = providerSlots.stoat.provider;
+    if (stoat) {
+      stoat.setPresence(snapshot);
+    }
+  };
+
   const syncOnce = async (): Promise<void> => {
     const currentApi = api;
-    const currentHost = host;
-    if (!active || !currentApi || !settingOn) {
+    if (!active || !currentApi) {
       return;
     }
-    if (!currentHost || !hostAvailable) {
+    const discordActive = settingOn && host !== null && hostAvailable;
+    const providersActive = providersWanted();
+    if (!discordActive && !providersActive) {
       return;
     }
     const run = lifecycle;
@@ -512,10 +742,23 @@ export const createMobileRpcPlugin = (
       if (run !== lifecycle) {
         return;
       }
-      await setError(error);
+      if (discordActive) {
+        await setError(error);
+      } else {
+        log(
+          'warn',
+          `could not read playback for custom status: ${errorMessage(error)}`,
+        );
+      }
       return;
     }
-    if (run !== lifecycle || !active || !settingOn || !hostAvailable) {
+    if (run !== lifecycle || !active) {
+      return;
+    }
+
+    const discordNow = settingOn && host !== null && hostAvailable;
+    const providersNow = providersWanted();
+    if (!discordNow && !providersNow) {
       return;
     }
 
@@ -526,11 +769,16 @@ export const createMobileRpcPlugin = (
       nowSeconds,
     });
     if (!baseSnapshot) {
-      await clearPresence(run);
+      notifyProviders(null);
+      if (discordNow) {
+        await clearPresence(run);
+      }
       return;
     }
-    const listeningStats = await readListeningStats(currentApi);
-    if (run !== lifecycle || !active || !settingOn || !hostAvailable) {
+    const listeningStats = discordNow
+      ? await readListeningStats(currentApi)
+      : undefined;
+    if (run !== lifecycle || !active) {
       return;
     }
     const snapshot = buildNowPlayingSnapshot({
@@ -541,7 +789,19 @@ export const createMobileRpcPlugin = (
       listeningStats,
     });
     if (!snapshot) {
-      await clearPresence(run);
+      notifyProviders(null);
+      if (discordNow) {
+        await clearPresence(run);
+      }
+      return;
+    }
+    notifyProviders(snapshot);
+
+    if (!discordNow) {
+      return;
+    }
+    const currentHost = host;
+    if (!currentHost) {
       return;
     }
     if (lastSent && isSamePresence(snapshot, lastSent)) {
@@ -620,6 +880,90 @@ export const createMobileRpcPlugin = (
     return syncRunning;
   };
 
+  const refreshWatcherState = async (): Promise<void> => {
+    if (!active || !api) {
+      return;
+    }
+    if (!needsPlaybackWatchers()) {
+      unsubscribeWatchers();
+      observedPlayback = null;
+      return;
+    }
+    if (await ensureWatchers()) {
+      await requestSync();
+    }
+  };
+
+  const detachProvider = (id: ProviderId): PresenceProvider | null => {
+    const slot = providerSlots[id];
+    slot.generation += 1;
+    const provider = slot.provider;
+    slot.provider = null;
+    slot.token = '';
+    return provider;
+  };
+
+  const restartProvider = async (
+    id: ProviderId,
+    refreshWatchers = true,
+  ): Promise<void> => {
+    const slot = providerSlots[id];
+    const generation = ++slot.generation;
+    const oldProvider = slot.provider;
+    slot.provider = null;
+    slot.token = '';
+    if (oldProvider) {
+      try {
+        await oldProvider.stop();
+      } catch {
+        // Provider stop is best-effort and must not break settings changes.
+      }
+    }
+    if (generation !== slot.generation || !active) {
+      return;
+    }
+
+    const enabled = providerEnabled(id);
+    const token = providerTokenValue(id).trim();
+    if (!enabled) {
+      await setProviderStatus(id, providerOffStatus(id));
+      if (refreshWatchers) {
+        await refreshWatcherState();
+      }
+      return;
+    }
+    if (!token) {
+      await setProviderStatus(
+        id,
+        id === 'fluxer'
+          ? 'Error — enter a Fluxer user session token.'
+          : 'Error — enter a Stoat session token.',
+      );
+      if (refreshWatchers) {
+        await refreshWatcherState();
+      }
+      return;
+    }
+    const provider = createProvider(id);
+    if (!provider) {
+      await setProviderStatus(id, 'Error — host does not expose api.Http.');
+      if (refreshWatchers) {
+        await refreshWatcherState();
+      }
+      return;
+    }
+    slot.provider = provider;
+    slot.token = token;
+    await provider.start(token);
+    if (generation !== slot.generation || !active || slot.provider !== provider) {
+      return;
+    }
+    provider.setPresence(lastPresenceSnapshot);
+    if (refreshWatchers) {
+      await refreshWatcherState();
+    }
+  };
+
   const startSharing = async (refreshStatus: boolean): Promise<void> => {
     if (!active || !api) {
       return;
@@ -629,10 +973,12 @@ export const createMobileRpcPlugin = (
     }
     if (!active || !settingOn) {
       await publishDiagnostics();
+      await refreshWatcherState();
       return;
     }
     if (!host || !hostAvailable) {
       await publishDiagnostics();
+      await refreshWatcherState();
       return;
     }
 
@@ -642,33 +988,10 @@ export const createMobileRpcPlugin = (
     lastError = '';
     phase = 'waiting';
 
-    if (watcherUnsubs.length === 0) {
-      try {
-        watcherUnsubs.push(
-          api.Playback.subscribe((state) => {
-            if (active && settingOn && playbackChanged(state)) {
-              void requestSync();
-            }
-          }),
-        );
-        watcherUnsubs.push(
-          api.Queue.subscribeToCurrentItem(() => {
-            if (active && settingOn) {
-              void requestSync();
-            }
-          }),
-        );
-      } catch (error) {
-        log(
-          'warn',
-          `could not subscribe to playback and queue state: ${errorMessage(error)}`,
-        );
-        unsubscribeWatchers();
-        await publishDiagnostics();
-        return;
-      }
+    if (!(await ensureWatchers())) {
+      await publishDiagnostics();
+      return;
     }
-
     await requestSync();
     await publishDiagnostics();
   };
@@ -678,8 +1001,11 @@ export const createMobileRpcPlugin = (
     sharingStarted = false;
     lifecycle += 1;
     syncRequested = false;
-    unsubscribeWatchers();
-    observedPlayback = null;
+    const keepWatchers = providersWanted();
+    if (!keepWatchers) {
+      unsubscribeWatchers();
+      observedPlayback = null;
+    }
     await waitForSync();
 
     const currentHost = host;
@@ -699,6 +1025,12 @@ export const createMobileRpcPlugin = (
     lastAttempt = null;
     lastError = '';
     phase = 'waiting';
+    if (keepWatchers) {
+      await refreshWatcherState();
+    } else {
+      unsubscribeWatchers();
+      observedPlayback = null;
+    }
     await publishDiagnostics();
   };
 
@@ -727,9 +1059,30 @@ export const createMobileRpcPlugin = (
     } else if (id === SETTING_BUTTON2_URL) {
       button2Url = typeof value === 'string' ? value : '';
     }
-    if (active && settingOn) {
+    if (active && needsPlaybackWatchers()) {
       void requestSync();
     }
+  };
+
+  const applyProviderSetting = (
+    id: ProviderId,
+    key: 'enabled' | 'token',
+    value: unknown,
+  ): void => {
+    if (id === 'fluxer') {
+      if (key === 'enabled') {
+        fluxerEnabled = value === true;
+      } else {
+        fluxerToken = typeof value === 'string' ? value : '';
+      }
+    } else if (key === 'enabled') {
+      stoatEnabled = value === true;
+    } else {
+      stoatToken = typeof value === 'string' ? value : '';
+    }
+    void restartProvider(id).catch(() => {
+      log('warn', `could not update the ${id} custom status provider.`);
+    });
   };
 
   const cleanup = async (): Promise<void> => {
@@ -741,6 +1094,13 @@ export const createMobileRpcPlugin = (
     const wasSharing = sharingStarted || presenceWritten;
     const currentHost = host;
     const couldClear = currentHost !== null && hostAvailable;
+    const providers: PresenceProvider[] = [];
+    for (const id of ['fluxer', 'stoat'] as const) {
+      const provider = detachProvider(id);
+      if (provider) {
+        providers.push(provider);
+      }
+    }
 
     active = false;
     sharingStarted = false;
@@ -767,6 +1127,14 @@ export const createMobileRpcPlugin = (
       }
     }
 
+    for (const provider of providers) {
+      try {
+        await provider.stop();
+      } catch {
+        // Restore is best-effort; provider stop catches request errors itself.
+      }
+    }
+
     if (currentApi && wasActive) {
       try {
         if (diagnostics[SETTING_STATUS] !== STATUS_DISABLED) {
@@ -776,7 +1144,14 @@ export const createMobileRpcPlugin = (
       } catch {
         // The plugin is going away; a stale diagnostic is harmless.
       }
-      log('info', 'Discord Rich Presence plugin disabled');
+      for (const settingId of [SETTING_FLUXER_STATUS, SETTING_STOAT_STATUS]) {
+        try {
+          await currentApi.Settings.set(settingId, STATUS_DISABLED);
+        } catch {
+          // Best-effort diagnostic on shutdown.
+        }
+      }
+      log('info', 'Sonarium Mobile RPC plugin disabled');
     }
 
     api = null;
@@ -793,6 +1168,7 @@ export const createMobileRpcPlugin = (
     lastAttemptAt = 0;
     settingUnsubs = [];
     watcherUnsubs = [];
+    lastPresenceSnapshot = null;
     resetConfigSettings();
     diagnostics[SETTING_STATUS] = null;
     diagnostics[SETTING_ENDPOINT] = null;
@@ -816,6 +1192,12 @@ export const createMobileRpcPlugin = (
     hostPresent = false;
     hostAvailable = false;
     hostStatus = null;
+    lastPresenceSnapshot = null;
+    for (const id of ['fluxer', 'stoat'] as const) {
+      providerSlots[id].generation += 1;
+      providerSlots[id].provider = null;
+      providerSlots[id].token = '';
+    }
     resetConfigSettings();
     diagnostics[SETTING_STATUS] = null;
     diagnostics[SETTING_ENDPOINT] = null;
@@ -855,6 +1237,18 @@ export const createMobileRpcPlugin = (
       '',
     );
     button2Url = await readStringSetting(nextApi, SETTING_BUTTON2_URL, '');
+    fluxerEnabled = await readBooleanSetting(
+      nextApi,
+      SETTING_FLUXER_ENABLED,
+      false,
+    );
+    fluxerToken = await readStringSetting(nextApi, SETTING_FLUXER_TOKEN, '');
+    stoatEnabled = await readBooleanSetting(
+      nextApi,
+      SETTING_STOAT_ENABLED,
+      false,
+    );
+    stoatToken = await readStringSetting(nextApi, SETTING_STOAT_TOKEN, '');
     if (!active) {
       return;
     }
@@ -891,13 +1285,31 @@ export const createMobileRpcPlugin = (
     ]) {
       subscribeSetting(id, (value) => applyConfigSetting(id, value));
     }
+    subscribeSetting(SETTING_FLUXER_ENABLED, (value) =>
+      applyProviderSetting('fluxer', 'enabled', value),
+    );
+    subscribeSetting(SETTING_FLUXER_TOKEN, (value) =>
+      applyProviderSetting('fluxer', 'token', value),
+    );
+    subscribeSetting(SETTING_STOAT_ENABLED, (value) =>
+      applyProviderSetting('stoat', 'enabled', value),
+    );
+    subscribeSetting(SETTING_STOAT_TOKEN, (value) =>
+      applyProviderSetting('stoat', 'token', value),
+    );
 
+    await restartProvider('fluxer', false);
+    await restartProvider('stoat', false);
+    if (!active) {
+      return;
+    }
     if (settingOn) {
       await startSharing(false);
     } else {
       await publishDiagnostics(true);
+      await refreshWatcherState();
     }
-    log('info', 'Discord Rich Presence plugin enabled');
+    log('info', 'Sonarium Mobile RPC plugin enabled');
   };
 
   return {

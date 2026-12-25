@@ -15,7 +15,6 @@ const FORBIDDEN_SOURCE = [
   [/\bfetch\s*\(/, 'raw fetch'],
   [/\bXMLHttpRequest\b/, 'XMLHttpRequest'],
   [/\bWebSocket\b/, 'WebSocket'],
-  [/\bapi\.Http\b/, 'api.Http'],
   [/@tauri-apps/, 'Tauri APIs'],
   [/from\s+['"]node:/, 'Node built-ins'],
   [/\brequire\s*\(/, 'CommonJS require'],
@@ -28,23 +27,20 @@ describe('repository', () => {
   it('has a valid sonarium plugin manifest', () => {
     const manifest = JSON.parse(read('package.json'));
     expect(manifest.name).toBe(PLUGIN_ID);
-    expect(manifest.version).toBe('0.1.1');
+    expect(manifest.version).toBe('0.2.0');
     expect(manifest.license).toBe('AGPL-3.0-only');
     expect(manifest.main).toBe('src/index.ts');
-    expect(manifest.nuclear.displayName).toBe('Discord Rich Presence');
+    expect(manifest.nuclear.displayName).toBe('Sonarium Mobile RPC');
     expect(manifest.nuclear.categories).toEqual(['other']);
-    expect(manifest.nuclear.platforms).toEqual(['desktop', 'android']);
+    expect(manifest.nuclear.platforms).toEqual(['android']);
     expect(manifest.nuclear.permissions).toEqual([
       DISCORD_PRESENCE_PERMISSION,
       'playback',
       'queue',
       'history',
+      'network:fluxer.com,*.fluxer.com,fluxer.app,api.fluxer.app,api.stoat.chat',
     ]);
-    expect(
-      manifest.nuclear.permissions.some((permission: string) =>
-        permission.startsWith('network'),
-      ),
-    ).toBe(false);
+    expect(manifest.nuclear.permissions).not.toContain('network');
     expect(manifest.scripts.test).toBeTruthy();
     expect(manifest.scripts['type-check']).toBeTruthy();
     expect(manifest.scripts.build).toBeTruthy();
@@ -58,14 +54,28 @@ describe('repository', () => {
     expect(license.length).toBeGreaterThan(30_000);
   });
 
-  it('source never references network or native escape hatches', () => {
-    const files = readdirSync(`${root}/src`).filter((name) =>
-      name.endsWith('.ts'),
-    );
-    expect(files).toContain('index.ts');
-    expect(files).toContain('activity.ts');
+  it('only uses the host Api.Http fetch and no raw network or native escape hatches', () => {
+    const sourceFiles = (relative: string): string[] => {
+      const entries = readdirSync(`${root}/${relative}`, {
+        withFileTypes: true,
+      });
+      return entries.flatMap((entry) => {
+        const path = `${relative}/${entry.name}`;
+        return entry.isDirectory()
+          ? sourceFiles(path)
+          : path.endsWith('.ts')
+            ? [path]
+            : [];
+      });
+    };
+    const files = sourceFiles('src');
+    expect(files).toContain('src/index.ts');
+    expect(files).toContain('src/activity.ts');
+    expect(files).toContain('src/providers/fluxer.ts');
+    expect(files).toContain('src/providers/stoat.ts');
+    expect(files).toContain('src/orp.ts');
     for (const file of files) {
-      const source = read(`src/${file}`);
+      const source = read(file).replace(/\.Http\.fetch\s*\(/g, '.Http.__hostFetch(');
       for (const [pattern, label] of FORBIDDEN_SOURCE) {
         expect(pattern.test(source), `${file} uses ${label}`).toBe(false);
       }

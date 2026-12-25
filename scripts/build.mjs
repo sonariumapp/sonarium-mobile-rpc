@@ -62,6 +62,11 @@ const FORBIDDEN = [
   [/\bWebSocket\b/, 'WebSocket'],
 ];
 
+// The only allowed network escape hatch is the host's api.Http.fetch.
+// Mask that property call before applying the raw-fetch forbidden pattern.
+const maskHostHttp = (source) =>
+  source.replace(/\.Http\.fetch\s*\(/g, '.Http.__hostFetch(');
+
 const isPermission = (permission) =>
   BASE_PERMISSIONS.has(permission) ||
   HOST_PERMISSIONS.has(permission) ||
@@ -127,8 +132,9 @@ const validateManifest = (id, manifest) => {
 const scanSource = (label, path) => {
   const errors = [];
   const source = readFileSync(path, 'utf8');
+  const scanned = maskHostHttp(source);
   for (const [pattern, name] of FORBIDDEN) {
-    if (pattern.test(source)) {
+    if (pattern.test(scanned)) {
       errors.push(`${label}: forbidden ${name}`);
     }
   }

@@ -7,6 +7,7 @@ import {
   createMobileRpcPlugin,
   DEFAULT_BUTTON_LABEL,
   DEFAULT_BUTTON_URL,
+  FLUXER_STATUS_OFF,
   RETRY_INTERVAL_MS,
   SETTING_BUTTON2_LABEL,
   SETTING_BUTTON2_URL,
@@ -14,8 +15,15 @@ import {
   SETTING_BUTTON_URL,
   SETTING_ENABLED,
   SETTING_ENDPOINT,
+  SETTING_FLUXER_ENABLED,
+  SETTING_FLUXER_STATUS,
+  SETTING_FLUXER_TOKEN,
   SETTING_SHARE_STATS,
   SETTING_STATUS,
+  SETTING_STOAT_ENABLED,
+  SETTING_STOAT_STATUS,
+  SETTING_STOAT_TOKEN,
+  STOAT_STATUS_OFF,
   STATUS_ACTIVE,
   STATUS_DISABLED,
   STATUS_ERROR_PREFIX,
@@ -66,6 +74,12 @@ describe('settings and diagnostics', () => {
       SETTING_BUTTON_URL,
       SETTING_BUTTON2_LABEL,
       SETTING_BUTTON2_URL,
+      SETTING_FLUXER_ENABLED,
+      SETTING_FLUXER_TOKEN,
+      SETTING_FLUXER_STATUS,
+      SETTING_STOAT_ENABLED,
+      SETTING_STOAT_TOKEN,
+      SETTING_STOAT_STATUS,
     ]);
     const enabled = harness.state.definitions.find(
       (definition) => definition.id === SETTING_ENABLED,
@@ -102,6 +116,28 @@ describe('settings and diagnostics', () => {
       default: DEFAULT_BUTTON_URL,
       widget: { type: 'text' },
     });
+    expect(
+      harness.state.definitions.find(
+        (definition) => definition.id === SETTING_FLUXER_TOKEN,
+      ),
+    ).toMatchObject({
+      kind: 'string',
+      default: '',
+      widget: { type: 'password' },
+    });
+    expect(
+      harness.state.definitions.find(
+        (definition) => definition.id === SETTING_STOAT_TOKEN,
+      ),
+    ).toMatchObject({
+      kind: 'string',
+      default: '',
+      widget: { type: 'password' },
+    });
+    expect(harness.setting(SETTING_FLUXER_ENABLED)).toBe(false);
+    expect(harness.setting(SETTING_STOAT_ENABLED)).toBe(false);
+    expect(harness.setting(SETTING_FLUXER_STATUS)).toBe(FLUXER_STATUS_OFF);
+    expect(harness.setting(SETTING_STOAT_STATUS)).toBe(STOAT_STATUS_OFF);
     for (const definition of harness.state.definitions) {
       expect(ALLOWED_WIDGETS).toContain(
         'widget' in definition ? definition.widget?.type : undefined,
