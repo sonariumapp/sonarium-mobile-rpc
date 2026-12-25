@@ -184,10 +184,6 @@ it prints the zip SHA-256. the zip's `package.json` has `"main": "index.js"`; th
 
 the tests cover metadata mapping, artwork URL filtering, button/stats normalization and settings updates, pause/resume/stop transitions, seek coalescing, missing host API and unavailable/throwing `getStatus()`, failing host calls and backoff, legacy ownership rejection handling, cleanup on setting off/disable/unload, Fluxer discovery/PATCH/restore and 401 handling, Stoat headers/body/rate-limit coalescing/restore and 401 handling, custom-status truncation, provider toggle/cleanup behavior, no token leakage in logs/status, the ORP legacy-shape helper, and static checks that the source has no raw network or native escape hatches.
 
-### submitting to the registry
-
-the manifest and output layout match [sonarium-community-plugins](https://github.com/sonariumapp/sonarium-community-plugins) submissions (`ID` regex, AGPL license, `main` entry, esbuild CJS bundle, deterministic fflate zip, zip under 2 MB). one caveat: that validator's permission allowlist may only accept its legacy set (`network`, `library`, `history`, `favorites`, `playlists`, `downloads`, `storage`, `credentials`, `shell`, `none`). it needs `discord-presence`, `playback`, `queue` and scoped `network:<hosts>` support added (and the app's `CAPABILITIES` / `getUnknownPermissions` updated) before a submission passes validation without warnings. the build script accepts `network:fluxer.com,...` syntax; verify the validator's current allowlist before submitting.
-
 ## license
 
 AGPL-3.0-only. see [LICENSE](./LICENSE). the reference scaffolds under `integrations/` are original code under the same license; do not copy incompatible code (Aliucord/Rain managers, Rain's MPL-licensed sources, Sunbird's EUPL-1.2 sources, or other projects' code) into this repository. see [COMPATIBILITY.md](./COMPATIBILITY.md).
