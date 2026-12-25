@@ -1,0 +1,43 @@
+{
+  "name": "sonarium-plugin-mobile-rpc",
+  "version": "0.1.0",
+  "description": "Discord Rich Presence for Sonarium on Android through the host's native Discord Social SDK bridge.",
+  "author": "Sonarium",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "main": "src/index.ts",
+  "scripts": {
+    "test": "vitest run",
+    "type-check": "tsc --noEmit",
+    "build": "node scripts/build.mjs",
+    "check": "npm run type-check && npm test && npm run build"
+  },
+  "nuclear": {
+    "displayName": "Discord Rich Presence",
+    "categories": [
+      "other"
+    ],
+    "tags": [
+      "discord",
+      "rich-presence",
+      "presence",
+      "android"
+    ],
+    "permissions": [
+      "discord-presence",
+      "playback",
+      "queue"
+    ],
+    "platforms": [
+      "android"
+    ]
+  },
+  "devDependencies": {
+    "@nuclearplayer/plugin-sdk": "^2.12.0",
+    "@types/node": "^22.20.0",
+    "esbuild": "^0.28.2",
+    "fflate": "^0.8.3",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}
