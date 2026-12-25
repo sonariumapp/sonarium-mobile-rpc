@@ -1,0 +1,6 @@
+{
+	"BRIDGE_URL": "Sonarium bridge URL",
+	"BRIDGE_URL_SUBTITLE": "Loopback HTTP address exposed by Sonarium. Default: http://127.0.0.1:38471",
+	"APP_ID": "Discord application ID",
+	"APP_ID_SUBTITLE": "The application ID used for the local activity. Replace the 0 placeholder with your own Discord application ID."
+}

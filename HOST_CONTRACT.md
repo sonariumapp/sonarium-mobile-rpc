@@ -143,6 +143,50 @@ The current app tree does not have this capability yet. To add it:
 5. **platform gate**: on non-Android builds, either omit the domain or have
    `getStatus()` return `{ available: false, reason: 'Android only' }`.
 
+## compatibility with modded Discord clients
+
+`api.DiscordPresence` is the **official Discord only** path: the host's native
+Discord Social SDK 1.10+ unauthenticated flow talks to the installed, signed-in
+official `com.discord` app. A worker plugin cannot inject into another client
+mod, and the main plugin makes no network calls.
+
+| client | routes through `api.DiscordPresence`? | companion path |
+| --- | --- | --- |
+| Official Discord (`com.discord`) | yes, when the host ships this capability | none needed |
+| Aliucord / Aliucord Manager | no; installer/patcher only, no presence API | none |
+| Raincord | no; different client bundle, built-in plugins only | `integrations/raincord/` reference (upstream PR required) |
+| Valenced | no; separate `app.valenced` package or rooted hooks | `integrations/valenced/` external JS plugin scaffold |
+| Unbound | no; in-client addon dispatches `LOCAL_ACTIVITY_UPDATE` | `integrations/unbound/` addon scaffold |
+
+For the modded clients, the optional companion plugins are **separate from
+this contract and not enabled by the main plugin**. They require an additional
+opt-in host capability that this repo does not implement: a loopback-only HTTP
+endpoint `GET http://127.0.0.1:38471/api/v1/presence` returning JSON
+`{ schemaVersion: 1, status: "playing"|"paused"|"stopped", track, positionMs,
+durationMs, updatedAtMs }`. The exact schema, polling/diff/clear behaviour and
+security constraints are in
+[`integrations/LOCAL_BRIDGE.md`](./integrations/LOCAL_BRIDGE.md); the
+compatibility matrix and licensing/ToS caveats are in
+[COMPATIBILITY.md](./COMPATIBILITY.md).
+
+Host notes for that optional bridge:
+
+- Bind `127.0.0.1` only, serve `Cache-Control: no-store`, and keep the endpoint
+  off unless the user explicitly enables companion sharing.
+- Do not expose Discord tokens, OAuth state, `account-token`, or debugger/eval
+  sockets. The bridge is read-only Sonarium playback state.
+- If the host does not provide the bridge, official `api.DiscordPresence`
+  behaviour is unchanged and companions stay unconfigured/unavailable.
+- The bridge does not replace `getStatus`/`setNowPlaying`/`clear`, ownership, or
+  host rate limiting for the main plugin.
+
+See [COMPATIBILITY.md](./COMPATIBILITY.md) for the per-client matrix, host
+capability requirements, license discrepancies (Aliucord/Rain managers OSL-3.0,
+Rain MPL-2.0 vs BSD-3-Clause, Valenced GPL/AGPL, Unbound GPL-3.0 vs this repo's
+AGPL-3.0-only) and the caveat that modded Discord clients violate Discord's
+Terms of Service. Companion scaffolds are reference/untested and are not
+published.
+
 ## plugin-side behaviour (for reference)
 
 - Off by default. Only registers settings and probes `getStatus()` until the

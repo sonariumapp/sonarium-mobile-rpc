@@ -1,0 +1,17 @@
+{
+	"id": "sonarium.rich-presence",
+	"name": "Sonarium Rich Presence",
+	"description": "Shares the track playing in Sonarium as Discord Rich Presence through a loopback bridge.",
+	"authors": [
+		{
+			"name": "Sonarium",
+			"id": "0"
+		}
+	],
+	"version": "0.1.0",
+	"unbound": {
+		"min": "1.0.0"
+	},
+	"network": ["127.0.0.1"],
+	"main": "index.tsx"
+}

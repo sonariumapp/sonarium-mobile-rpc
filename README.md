@@ -24,6 +24,31 @@ Android Discord SDK, so this plugin does nothing on its own. It needs a
 Sonarium build that exposes the host side. [HOST_CONTRACT.md](./HOST_CONTRACT.md)
 is the exact contract.
 
+## compatibility
+
+| Discord client | support |
+| --- | --- |
+| Official Discord for Android (`com.discord`), installed and signed in | **supported** by this plugin through the host's `api.DiscordPresence` / Discord Social SDK 1.10+ unauthenticated Rich Presence |
+| Aliucord / Aliucord Manager | not supported; installer/patcher only, no presence API |
+| Raincord | not supported by this plugin; built-in plugin upstream scaffold only |
+| Valenced | not supported by this plugin; separate external plugin scaffold only |
+| Unbound | not supported by this plugin; separate addon scaffold only |
+
+Modded clients cannot be reached from a Sonarium worker plugin: they run in a
+different app package or replace Discord's client bundle and inject presence
+through Discord's internal `LOCAL_ACTIVITY_UPDATE` Flux action. The optional
+companion scaffolds under [`integrations/`](./integrations/) target those
+clients with a separate, opt-in **Sonarium local now-playing bridge**
+(`GET http://127.0.0.1:38471/api/v1/presence`; proposed contract in
+[`integrations/LOCAL_BRIDGE.md`](./integrations/LOCAL_BRIDGE.md)). They are
+**not bundled into `plugin.zip`, not loaded or enabled by this plugin, and not
+published or verified**. The main plugin itself still makes no network calls
+and does not start a bridge.
+
+See [COMPATIBILITY.md](./COMPATIBILITY.md) for the exact matrix, required host
+capabilities, licensing discrepancies (OSL/MPL/GPL/AGPL) and the ToS caveat
+that modded Discord clients violate Discord's Terms of Service.
+
 ## requirements
 
 - **Sonarium for Android** with the `api.DiscordPresence` host capability and
@@ -121,6 +146,11 @@ id, connection state and whether another plugin currently owns presence.
   presence, this plugin shows an error instead of fighting over it.
 - The host owns the Discord application id and native configuration; the plugin
   cannot choose or override them.
+- Modded Discord clients (Aliucord, Raincord, Valenced, Unbound) are not
+  reachable through `api.DiscordPresence`. Optional companion scaffolds under
+  `integrations/` use a separate localhost bridge and in-client
+  `LOCAL_ACTIVITY_UPDATE` dispatch; see [COMPATIBILITY.md](./COMPATIBILITY.md)
+  and [integrations/LOCAL_BRIDGE.md](./integrations/LOCAL_BRIDGE.md).
 
 ## development
 
@@ -167,4 +197,8 @@ warnings.
 
 ## license
 
-AGPL-3.0-only. See [LICENSE](./LICENSE).
+AGPL-3.0-only. See [LICENSE](./LICENSE). The reference scaffolds under
+`integrations/` are original code under the same license; do not copy
+incompatible code (Aliucord/Rain managers, Rain's MPL-licensed sources, or
+other projects' code) into this repository. See
+[COMPATIBILITY.md](./COMPATIBILITY.md).
