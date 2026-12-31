@@ -9,14 +9,14 @@ only: desktop Discord integration is separate and not this plugin. Companion
 scaffolds are not part of `plugin.zip`, are not loaded or enabled by the main
 plugin, and are not published anywhere.
 
-Research snapshot: 2026-12-25. Client mods and services change quickly; verify
+Research snapshot: 2026-12-31. Client mods and services change quickly; verify
 API names, versions and licenses upstream before building or shipping anything.
 
 ## provider capability table (main plugin)
 
 | provider | capability | transport / credential | notes |
 | --- | --- | --- | --- |
-| **Discord Rich Presence** | Rich Presence / activity with artwork, buttons, clickable track link (contract), listening stats | Host `api.DiscordPresence` → Android Discord Social SDK 1.10+ unauthenticated; no token/OAuth | Official `com.discord` only; native bridge build-gated (not in 1.0.7). Host app id from Preferences → Integrations |
+| **Discord Rich Presence** | Rich Presence / activity with artwork, buttons, clickable track link (contract), listening stats | Host `api.DiscordPresence` → Android Discord Social SDK 1.10+ unauthenticated; no token/OAuth | Official `com.discord` only; native Binder bridge ships in Sonarium Android 1.0.9+. Host app id from Preferences → Integrations |
 | **Fluxer** | **custom status only** (not Rich Presence) | Host `api.Http.fetch`; user session token starts `flx_`, raw `Authorization`; discovery `.well-known/fluxer` → `api_public`, fallback `https://fluxer.com/api`; `GET/PATCH /v1/users/@me/settings` with `{ custom_status: { text } }` | 128 chars max; no artwork/buttons/links/stats/timer; restores exact original `custom_status`/null; 20 settings updates/10s coalesced. Off by default |
 | **Stoat** (formerly Revolt) | **custom status only** (not Rich Presence) | Host `api.Http.fetch`; user session token header `X-Session-Token`; `GET/PATCH https://api.stoat.chat/users/@me` with `{ status: { text } }` (no `presence`) | 128 chars max; restores prior text or `{ remove: ["StatusText"] }`; PATCH throttled (2/10s, 5s min spacing) coalesced. Off by default |
 | **ORP** (Open Rich Presence Protocol) | not supported as a network provider | No active public standard; old 2019 README idea + 2021 GraphQL prototype (`orp:music` `MusicPresence`) | Pure `toOrpMusicPresence` mapping helper only for a future bridge; see [docs/OPEN_RICH_PRESENCE.md](./docs/OPEN_RICH_PRESENCE.md). Do not advertise full ORP support |
@@ -30,7 +30,7 @@ with scoped `network:fluxer.com,*.fluxer.com,fluxer.app,api.fluxer.app,api.stoat
 
 | Discord client | What it is | Presence mechanism | Main plugin support | Companion integration | License / caveats |
 | --- | --- | --- | --- | --- | --- |
-| **Official Discord for Android** (`com.discord`) | Official Android client, installed and signed in | Host-side native Discord Social SDK 1.10+ unauthenticated Rich Presence (`api.DiscordPresence`) | **Supported** when the Sonarium Android host build exposes `api.DiscordPresence` and `discord-presence` | None needed | Official path. No OAuth, user token or `Connect()`. Host app id from Preferences → Integrations. Respect Discord ToS/rate limits |
+| **Official Discord for Android** (`com.discord`) | Official Android client, installed and signed in | Host-side native Discord Social SDK 1.10+ unauthenticated Rich Presence (`api.DiscordPresence`) | **Supported** in Sonarium Android 1.0.9+ with `api.DiscordPresence` and `discord-presence` | None needed | Official path. No OAuth, user token or `Connect()`. Host app id from Preferences → Integrations. Respect Discord ToS/rate limits |
 | **Official Phoenix switched inside official client** (Nitro early access, same `com.discord` package) | Early-access Phoenix UI running inside the official package | Same host Social SDK path as official `com.discord` | **Supported** with the existing host capability | None needed | Same package; no separate integration. See below for side-by-side Phoenix |
 | **Side-by-side Phoenix** (`com.discord.phoenix` via [DiscordPhoenixPatcher](https://github.com/Vendicated/DiscordPhoenixPatcher) / [Sunbird](https://sunbird.tools)) | Separate-package Phoenix install/patcher | Official Social SDK targets `com.discord`; host would need to bind Android Binder service `com.discord.socialsdk.rpc.IDiscordRpcService` for package candidates (`com.discord`, `com.discord.phoenix`, etc.) | **Not supported** — host-side limitation/future work | Docs only: [integrations/phoenix/README.md](./integrations/phoenix/README.md). No fake plugin scaffold; **no `LOCAL_ACTIVITY_UPDATE`/Flux in Phoenix** | Research notes: `RpcCacheProvider` PR #25 seeds FastCacheStore/CacheStore; open bug #72 logout after restart; browser-source note. Sunbird is desktop-only, EUPL-1.2, no mobile presence API, issue #622 open for RPC cache; PhoeCord Android unreleased |
 | **Aliucord / Aliucord Manager** | Manager installs/patches Aliucord (Discord 126.21) | No public presence/RPC API; Manager has no RPC/presence facility | **Not supported** | None possible; [integrations/aliucord/README.md](./integrations/aliucord/README.md) | Aliucord Manager OSL-3.0, incompatible with this repo's AGPL-3.0-only; do not copy code |
@@ -60,13 +60,21 @@ with scoped `network:fluxer.com,*.fluxer.com,fluxer.app,api.fluxer.app,api.stoat
   is open for RPC cache. PhoeCord Android is unreleased.
 - See [integrations/phoenix/README.md](./integrations/phoenix/README.md).
 
+## device and ROM compatibility
+
+| device / ROM | Android | notes |
+| --- | --- | --- |
+| **PonyDroidOS R on Kyocera GRATINA KYF42** | Android 11 (crDroid-based custom ROM) | 1GB RAM, flip phone, keypad only, no touchscreen. Official Discord `com.discord` works through the host Binder path when installed and signed in because the local Binder handshake does not require Google Play services. Fluxer/Stoat custom status works through host `api.Http.fetch`. Low RAM may cause background Discord to be killed and the keypad UI limits interaction. Not hardware-tested in this repository; based on the host contract. |
+
 ## what the host must provide
 
 1. **Discord path (Android only):** a Sonarium Android build exposing
    `api.DiscordPresence` with `getStatus`, `setNowPlaying`, `clear`, guarded by
    `discord-presence` (plus `playback`, `queue`, `history`), backed by the
-   build-gated Discord Social SDK 1.10+ unauthenticated Rich Presence against
-   official `com.discord` (not 1.0.7 yet). Host is last-writer-wins;
+   Discord Social SDK 1.10+ unauthenticated Rich Presence against official
+   `com.discord` through the local Binder handshake (Sonarium Android 1.0.9+).
+   `getStatus()` also reports `installed`, `signedIn`, `connected`, `enabled`,
+   `ownerPluginId`, `reason` and `lastError`. Host is last-writer-wins;
    `clear()` only clears current owner; app id is configured in Sonarium
    Preferences → Integrations. See [HOST_CONTRACT.md](./HOST_CONTRACT.md).
 2. **Fluxer/Stoat custom status:** the host must expose `api.Http.fetch` with

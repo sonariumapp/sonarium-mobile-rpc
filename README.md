@@ -22,7 +22,7 @@ sonarium playback/queue (+ history summary when enabled)
 
 ## features
 
-- **discord rich presence:** the host owns the native android Discord session through `api.DiscordPresence` and the Discord Social SDK unauthenticated flow (no `Connect()`, no OAuth, no user token). the native android bridge is build-gated and not in sonarium 1.0.7 yet.
+- **discord rich presence:** the host owns the native android Discord session through `api.DiscordPresence` and the Discord Social SDK unauthenticated flow (no `Connect()`, no OAuth, no user token). the native android bridge ships in sonarium 1.0.9 and newer.
 - **official discord and phoenix:** official Discord (`com.discord`) and official Phoenix switched inside the official client (Nitro early access, same package) use the same host Social SDK path.
 - **fluxer custom status:** opt-in, off by default. account-wide `custom_status.text` only (not rich presence), with discovery, token validation, exact previous-status restore and safe errors.
 - **stoat custom status:** opt-in, off by default. account-wide status text only (not rich presence), with previous-text restore or `StatusText` clear, throttling and safe errors.
@@ -33,7 +33,7 @@ sonarium playback/queue (+ history summary when enabled)
 
 | client or service | support |
 | --- | --- |
-| official Discord for Android (`com.discord`) | **supported** rich presence via host `api.DiscordPresence` and native Social SDK bridge (build-gated, not in 1.0.7 yet) |
+| official Discord for Android (`com.discord`) | **supported** rich presence via host `api.DiscordPresence` and native Social SDK/Binder bridge (sonarium 1.0.9+) |
 | official Phoenix switched inside the official client (same `com.discord` package) | **supported** via the same host `api.DiscordPresence` path |
 | side-by-side Phoenix (`com.discord.phoenix`, DiscordPhoenixPatcher / Sunbird) | **not supported**; the official Social SDK only binds `com.discord`. host-side future Binder work for `com.discord.socialsdk.rpc.IDiscordRpcService` across package candidates is needed. docs: [integrations/phoenix/README.md](./integrations/phoenix/README.md) |
 | Fluxer | **supported custom status** (not rich presence) via the Fluxer provider, off by default |
@@ -51,7 +51,7 @@ modded Discord clients cannot be reached from a sonarium worker plugin: they run
 ## requirements
 
 - **android only.** sonarium android build with `api.DiscordPresence` and `discord-presence` for the Discord path; the plugin also declares `playback`, `queue` and `history`.
-- **discord path:** Discord for Android (`com.discord`, including official Phoenix switched in the official client) installed and signed in, plus a sonarium android build compiled with the native Discord Social SDK bridge (build-gated, not in 1.0.7 yet).
+- **discord path:** Discord for Android (`com.discord`, including official Phoenix switched in the official client) installed and signed in, plus sonarium android 1.0.9+ with the native Discord Social SDK bridge.
 - **fluxer and stoat paths:** host `api.Http.fetch` with scoped permission `network:fluxer.com,*.fluxer.com,fluxer.app,api.fluxer.app,api.stoat.chat`. these providers work independently of the Discord host capability.
 - **tokens:** only user-entered Fluxer/Stoat session tokens are used; they are powerful and stored in plugin settings as plaintext (see privacy).
 - **application id:** the host reads `integrations.discord.applicationId` (default `1038970224050962582`, configurable in sonarium **Preferences → Integrations**) and exposes it via `getStatus().applicationId`; the plugin only displays it and cannot override it.
@@ -60,9 +60,17 @@ modded Discord clients cannot be reached from a sonarium worker plugin: they run
 
 | sonarium android build | discord rich presence |
 | --- | --- |
-| 1.0.7 and older | loads safely and shows `Unavailable — host build does not include Discord RPC support.` |
-| build with `api.DiscordPresence` + native Discord bridge | supported (bridge build-gated, not in 1.0.7 yet) |
+| 1.0.9 and newer | supported: host exposes `api.DiscordPresence` with the native Discord bridge |
+| 1.0.7 / 1.0.8 and older | loads safely and shows `Unavailable — host build does not include Discord RPC support.` |
 | build without the native bridge | shows the unsupported status with the host reason |
+
+### ponydroid os r / kyocera gratina kyf42
+
+PonyDroidOS R is a crDroid/Android 11 custom ROM for the Kyocera GRATINA KYF42 (1GB RAM flip phone, keypad only, no touchscreen). On that setup:
+
+- **official Discord rich presence:** the host Binder path to `com.discord` works when Discord is installed and signed in, because the local Binder handshake does not require Google Play services. The plugin shows `Unavailable — Discord app is not installed.` / `Unavailable — Discord app is not signed in.` / `Connecting — waiting for Discord.` until the host reports ready.
+- **Fluxer / Stoat custom status:** works through the host `api.Http.fetch` capability and is independent of the Discord Binder path.
+- **device caveats:** 1GB low RAM and a keypad-only, no-touchscreen UI mean the Discord client may be killed in the background and Sonarium interaction is limited to hardware keys. This repository has not been tested on that hardware; compatibility follows the host contract.
 
 on an unsupported host build the plugin still registers settings and shows diagnostics; Fluxer/Stoat custom status can still work if `api.Http.fetch` is available and their toggles are enabled.
 
@@ -77,7 +85,7 @@ on an unsupported host build the plugin still registers settings and shows diagn
 ## settings
 
 - **share listening activity on Discord:** toggle, off by default.
-- **Discord Rich Presence status / endpoint:** read-only diagnostics; endpoint shows host transport, application id, connection state and informational `owned by <pluginId>` when another plugin currently owns presence.
+- **Discord Rich Presence status / endpoint:** read-only diagnostics; endpoint shows host transport, application id, installed/signed-in/connection state, host `reason` while available and informational `owned by <pluginId>` when another plugin currently owns presence.
 - **share listening stats:** toggle, on by default; adds a compact history summary when available, errors ignored silently.
 - **presence button label / url:** first link button, defaults `Get Sonarium` / `https://sonariumapp.github.io/`; empty URL hides it.
 - **second presence button label / url:** optional second button, empty URL hides it.
@@ -93,6 +101,10 @@ on an unsupported host build the plugin still registers settings and shows diagn
 | status | meaning |
 | --- | --- |
 | `Unavailable — host build does not include Discord RPC support.` | `api.DiscordPresence` is missing, or `getStatus()` returned `available: false` / threw. |
+| `Unavailable — Discord app is not installed.` | host reports `available: true` with `installed: false`; host `reason` is appended when present. |
+| `Unavailable — Discord app is not signed in.` | host reports `available: true` with `signedIn: false`; host `reason` is appended when present. |
+| `Connecting — waiting for Discord.` | host reports `available: true` with `connected: false`; host `reason` is appended when present. |
+| `Unavailable — Discord Rich Presence is disabled in host.` | host reports `enabled: false`. |
 | `Off — enable above to share listening activity on Discord.` | host supports it, toggle is off. |
 | `Ready — waiting for playback.` | enabled, nothing is currently being shared. |
 | `Active — sharing playback on Discord.` | a playing snapshot was accepted by the host. |
@@ -100,7 +112,7 @@ on an unsupported host build the plugin still registers settings and shows diagn
 | `Error — <message>` | the host rejected a call; shown until the next success. legacy `discord-presence-owned` rejections are informational and never shown as errors. |
 | `Off — plugin is disabled.` | the plugin was disabled or unloaded. |
 
-the endpoint field shows what the host reports, including informational `owned by <pluginId>` when another plugin currently owns presence. ownership is last-writer-wins; the plugin publishes normally on the next sync rather than showing an ownership error.
+the endpoint field shows what the host reports, including `installed` state, sign-in/connection state, the host `reason` while available and informational `owned by <pluginId>` when another plugin currently owns presence. ownership is last-writer-wins; the plugin publishes normally on the next sync rather than showing an ownership error.
 
 Fluxer/Stoat status fields show safe states like `Checking Fluxer session…`, `Ready — waiting for playback.`, `Active — sharing custom status on Fluxer.`, `Off — …`, `Error — Fluxer rejected the session token (HTTP 401).` and `Error — Stoat request failed (HTTP 429).`. they never include tokens or response bodies.
 
@@ -113,7 +125,7 @@ Fluxer/Stoat status fields show safe states like `Checking Fluxer session…`, `
 - paused: `isPlaying: false`, `positionSeconds`, `durationSeconds`, no `startedAt`; the host renders the fixed readout.
 - stopped or no current item: `api.DiscordPresence.clear()`.
 - history errors, missing History or empty summaries are ignored silently; presence and status are unaffected.
-- natural playback ticks are coalesced/deduplicated in the plugin; the host owns rate limiting. failed sets retry on the next real state change with a 15-second minimum backoff; legacy ownership errors are informational.
+- natural playback ticks are coalesced/deduplicated in the plugin; the host owns rate limiting. failed sets retry on the next real state change and on a 15-second retry timer while sharing stays enabled, with the same minimum backoff; the timer is cleared on successful send, disable and unload. legacy ownership errors are informational and also retried.
 - ownership is last-writer-wins: any authorized plugin can publish and becomes `ownerPluginId`; `clear()` only clears when the caller is the current owner and is otherwise a no-op.
 
 ### fluxer custom status
@@ -150,7 +162,7 @@ Fluxer/Stoat status fields show safe states like `Checking Fluxer session…`, `
 
 ## limitations
 
-- **android only; not for desktop.** the host `api.DiscordPresence` capability is android-only and its native Discord Social SDK bridge is build-gated (not in 1.0.7 yet); sonarium's existing desktop Discord integration is separate and not this plugin.
+- **android only; not for desktop.** the host `api.DiscordPresence` capability is android-only and its native Discord Social SDK bridge ships in sonarium 1.0.9+; sonarium's existing desktop Discord integration is separate and not this plugin.
 - **phoenix:** official Phoenix switched inside the official client (`com.discord` Nitro early access) is supported; side-by-side Phoenix (`com.discord.phoenix`) is not bound by the official Social SDK and needs future host-side Android Binder binding for `com.discord.socialsdk.rpc.IDiscordRpcService` across package candidates. Phoenix has no Flux/`LOCAL_ACTIVITY_UPDATE` plugin surface; see [integrations/phoenix/README.md](./integrations/phoenix/README.md).
 - **fluxer/stoat are custom status, not rich presence.** no artwork, buttons, clickable links, listening stats or elapsed/remaining timer; text is capped at 128 Unicode chars and may be filtered by the service; paused has no timer.
 - **token and restore caveats:** Fluxer/Stoat tokens live in plaintext plugin settings until a host vault exists. the previous status snapshot is kept in memory per session; a process crash/kill before restore can leave the sonarium status behind until changed manually or on a later successful session. Stoat PATCH is throttled (2/10s, 5s minimum spacing) and restore on disable is best-effort and may fail with a status error if rate-limited.
@@ -176,13 +188,13 @@ npm run build
 `npm run build` validates the manifest, scans source and bundle for forbidden APIs (only the host `api.Http.fetch` is allowed for provider network calls), bundles `src/index.ts` with esbuild (CommonJS, ES2022, browser platform, SDK/React external), and writes the community-plugin layout:
 
 ```text
-dist/sonarium-plugin-mobile-rpc/0.2.0/index.js
-dist/sonarium-plugin-mobile-rpc/0.2.0/plugin.zip   # package.json + index.js (+ assets/)
+dist/sonarium-plugin-mobile-rpc/0.2.1/index.js
+dist/sonarium-plugin-mobile-rpc/0.2.1/plugin.zip   # package.json + index.js (+ assets/)
 ```
 
 it prints the zip SHA-256. the zip's `package.json` has `"main": "index.js"`; the repo manifest keeps `"main": "src/index.ts"` for source builds. `dist/` is checked in like the community registry's built output so the current zip can be downloaded directly; rerun `npm run build` after changing `src/`.
 
-the tests cover metadata mapping, artwork URL filtering, button/stats normalization and settings updates, pause/resume/stop transitions, seek coalescing, missing host API and unavailable/throwing `getStatus()`, failing host calls and backoff, legacy ownership rejection handling, cleanup on setting off/disable/unload, Fluxer discovery/PATCH/restore and 401 handling, Stoat headers/body/rate-limit coalescing/restore and 401 handling, custom-status truncation, provider toggle/cleanup behavior, no token leakage in logs/status, the ORP legacy-shape helper, and static checks that the source has no raw network or native escape hatches.
+the tests cover metadata mapping, artwork URL filtering, button/stats normalization and settings updates, pause/resume/stop transitions, seek coalescing, missing host API and unavailable/throwing `getStatus()`, installed/signed-in/connecting host states and visible host reason, failing host calls, timer retry and backoff, legacy ownership rejection handling, cleanup on setting off/disable/unload, Fluxer discovery/PATCH/restore and 401 handling, Stoat headers/body/rate-limit coalescing/restore and 401 handling, custom-status truncation, provider toggle/cleanup behavior, no token leakage in logs/status, the ORP legacy-shape helper, and static checks that the source has no raw network or native escape hatches.
 
 ## license
 

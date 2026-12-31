@@ -129,6 +129,7 @@ export const createHarness = (options: FakeOptions = {}): Harness => {
     hostStatus: {
       available: hostMode !== 'unavailable',
       connected: true,
+      installed: true,
       signedIn: true,
       enabled: true,
       applicationId: '1038970224050962582',

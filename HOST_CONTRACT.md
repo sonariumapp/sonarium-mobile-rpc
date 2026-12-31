@@ -5,10 +5,11 @@ is not part of `@nuclearplayer/plugin-sdk` 2.12.0 yet. The plugin uses a narrow
 local type (`src/discord.ts`) and only imports SDK types at compile time.
 
 The host capability is **Android-only** and existing Sonarium desktop Discord
-integration is separate — this plugin is not for desktop. The Android host now
-implements the extended `api.DiscordPresence` contract with a build-gated native
-Discord Social SDK bridge; Fluxer/Stoat custom-status providers use the host's
-existing `api.Http.fetch` capability with scoped network access.
+integration is separate; this plugin is not for desktop. Sonarium Android
+1.0.9+ implements the extended `api.DiscordPresence` contract with a native
+Discord Social SDK bridge over Android Binder; Fluxer/Stoat custom-status
+providers use the host's existing `api.Http.fetch` capability with scoped
+network access.
 
 ## capability and permission
 
@@ -30,7 +31,7 @@ existing `api.Http.fetch` capability with scoped network access.
 
 | provider | kind | transport | account credential | host capability |
 | --- | --- | --- | --- | --- |
-| Discord Rich Presence (official `com.discord`, including official Phoenix switched inside the official client) | Rich Presence / activity | host `api.DiscordPresence` → native Discord Social SDK 1.10+ unauthenticated | none (official Discord app signed in; host owns app id) | Android build with native Discord Social SDK bridge (build-gated; not 1.0.7) |
+| Discord Rich Presence (official `com.discord`, including official Phoenix switched inside the official client) | Rich Presence / activity | host `api.DiscordPresence` → native Discord Social SDK 1.10+ unauthenticated | none (official Discord app signed in; host owns app id) | Sonarium Android 1.0.9+ with native Discord Social SDK bridge |
 | Side-by-side Phoenix (`com.discord.phoenix` via DiscordPhoenixPatcher/Sunbird) | none currently | official SDK is bound to `com.discord`; future host Binder service `com.discord.socialsdk.rpc.IDiscordRpcService` + package candidates | none | host-side future work; see [integrations/phoenix/README.md](./integrations/phoenix/README.md) |
 | Fluxer | **custom status only** (not Rich Presence) | `api.Http.fetch` → discovery + `/v1/users/@me/settings` | user session token (`flx_…`, powerful full account access) | `api.Http.fetch` + scoped network |
 | Stoat (formerly Revolt) | **custom status only** (not Rich Presence) | `api.Http.fetch` → `/users/@me` | user session token (`X-Session-Token`, powerful full account access) | `api.Http.fetch` + scoped network |
@@ -71,7 +72,8 @@ type DiscordPresenceHostStatus = {
   endpoint?: string;         // e.g. "discord-social-sdk/1.10 (android)"
   applicationId?: string;    // core setting integrations.discord.applicationId
   connected?: boolean;       // native Discord session is up
-  signedIn?: boolean;        // Discord app installed and signed in
+  installed?: boolean;       // official com.discord package is installed
+  signedIn?: boolean;        // Discord app signed in
   enabled?: boolean;         // host-side integration switch
   ownerPluginId?: string | null; // plugin that most recently published presence
   lastError?: string;
@@ -138,10 +140,16 @@ state line for paused presence (for example
   sharing.
 - `available` describes whether this Android host build provides the native
   Discord bridge. It must stay `true` even if the Discord app is currently
-  closed or signed out; put that transient state in `connected` / `signedIn` /
-  `reason`. If `available` is false the plugin will not subscribe to Discord
-  playback updates or attempt Discord presence updates (Fluxer/Stoat providers
-  can still run).
+  closed or signed out; put that transient state in `installed` / `signedIn` /
+  `connected` / `enabled` / `reason`. If `available` is false the plugin will
+  not subscribe to Discord playback updates or attempt Discord presence updates
+  (Fluxer/Stoat providers can still run).
+- `installed` (official `com.discord` package present), `signedIn` and
+  `connected` are shown as distinct status lines: not installed, not signed
+  in, or connecting/waiting for Discord. Any host `reason` is displayed both in
+  the status line when not ready and in the endpoint diagnostic while
+  `available` is true, using the local Binder handshake that does not require
+  Google Play services.
 - `available` false, a missing `api.DiscordPresence` object or a partial object
   (missing any method) all degrade to the same unsupported status; the plugin
   does not throw.
@@ -194,9 +202,13 @@ state line for paused presence (for example
   the native Discord Social SDK 1.10+ bridge (`SetApplicationId`,
   `UpdateRichPresence`, `ClearRichPresence`, unauthenticated flow, no
   `Connect()`, no OAuth, no user token).
-- The native Android bridge is build-gated and is **not included in 1.0.7
-  yet**; builds without it return `{ available: false, reason }` and the plugin
-  shows the unsupported status.
+- Sonarium Android **1.0.9+** ships the native Android bridge; 1.0.7/1.0.8 and
+  older builds have no `api.DiscordPresence` (or return `{ available: false,
+  reason }`) and the plugin shows the unsupported status. The bridge uses a
+  local Android Binder handshake to official `com.discord`, so Google Play
+  services are not required. On PonyDroidOS R (crDroid/Android 11) for Kyocera
+  GRATINA KYF42 the same path applies when Discord is installed and signed in;
+  expect low-RAM/keypad UI caveats and no touchscreen.
 - **Application id:** host core setting `integrations.discord.applicationId`
   (default `1038970224050962582`), editable in Sonarium **Preferences →
   Integrations**. It is never passed through this API.
@@ -279,7 +291,7 @@ the Discord provider makes no network calls.
 
 | client | routes through `api.DiscordPresence`? | companion path |
 | --- | --- | --- |
-| Official Discord Android (`com.discord`) | yes, when the host build includes the native bridge (not 1.0.7) | none needed |
+| Official Discord Android (`com.discord`) | yes, in Sonarium Android 1.0.9+ | none needed |
 | Official Phoenix switched inside official client (`com.discord`) | yes, same host SDK path | none needed |
 | Side-by-side Phoenix (`com.discord.phoenix`) | no; host Binder/package-candidate future work | docs only in `integrations/phoenix/` |
 | Aliucord / Aliucord Manager | no; installer/patcher only, no presence API | none |
@@ -331,8 +343,11 @@ and are not published.
   applies valid artwork/buttons/listeningStats for Discord, dispatches the
   custom-status text to active Fluxer/Stoat providers, coalesces natural ticks,
   deduplicates Discord snapshots, and retries Discord failures with a 15 second
-  minimum backoff. Legacy `discord-presence-owned` errors are informational,
-  never shown as status errors.
+  minimum backoff plus a scheduled retry timer while sharing is enabled (cleared
+  on success, disable and unload). `installed`, `signedIn`, `connected`,
+  `enabled` and host `reason` are parsed and displayed. Legacy
+  `discord-presence-owned` errors are informational, never shown as status
+  errors, and retried.
 - On failure: catches every rejection; shows `Error — <message>` for real host
   errors; provider errors show only safe HTTP status messages; never logs
   tokens or response bodies; never lets an error escape a lifecycle hook.

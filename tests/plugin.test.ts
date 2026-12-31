@@ -200,6 +200,76 @@ describe('settings and diagnostics', () => {
     expect(harness.state.queueSubscribeCount).toBe(0);
   });
 
+  it('parses and displays installed, signed-in and connecting host states', async () => {
+    const missingApp = await setup({
+      status: {
+        installed: false,
+        connected: false,
+        signedIn: false,
+        reason: 'com.discord is not installed',
+      },
+    });
+    await missingApp.harness.setEnabled(true);
+    await settle();
+    expect(missingApp.harness.setting(SETTING_STATUS)).toBe(
+      'Unavailable — Discord app is not installed (com.discord is not installed).',
+    );
+    expect(missingApp.harness.setting(SETTING_ENDPOINT)).toContain(
+      'Discord app not installed',
+    );
+    expect(missingApp.harness.setting(SETTING_ENDPOINT)).toContain(
+      'com.discord is not installed',
+    );
+
+    const signedOut = await setup({
+      status: {
+        installed: true,
+        connected: false,
+        signedIn: false,
+        reason: 'open Discord and sign in',
+      },
+    });
+    await signedOut.harness.setEnabled(true);
+    await settle();
+    expect(signedOut.harness.setting(SETTING_STATUS)).toBe(
+      'Unavailable — Discord app is not signed in (open Discord and sign in).',
+    );
+    expect(signedOut.harness.setting(SETTING_ENDPOINT)).toContain(
+      'Discord app not signed in',
+    );
+    expect(signedOut.harness.setting(SETTING_ENDPOINT)).toContain(
+      'open Discord and sign in',
+    );
+
+    const connecting = await setup({
+      status: {
+        installed: true,
+        connected: false,
+        signedIn: true,
+        reason: 'binding com.discord Binder service',
+      },
+    });
+    await connecting.harness.setEnabled(true);
+    await settle();
+    expect(connecting.harness.setting(SETTING_STATUS)).toBe(
+      'Connecting — waiting for Discord (binding com.discord Binder service).',
+    );
+    expect(connecting.harness.setting(SETTING_ENDPOINT)).toContain(
+      'binding com.discord Binder service',
+    );
+  });
+
+  it('shows the host reason while available and connected', async () => {
+    const { harness } = await setup({
+      status: { reason: 'Discord app in foreground' },
+    });
+    await harness.setEnabled(true);
+    await settle();
+    expect(harness.setting(SETTING_ENDPOINT)).toContain(
+      'Discord app in foreground',
+    );
+  });
+
   it('treats a throwing getStatus as unavailable instead of crashing', async () => {
     const harness = createHarness();
     harness.state.failStatus = new Error('bridge crashed');
@@ -563,6 +633,57 @@ describe('failures and recovery', () => {
     await settle();
     expect(harness.setCalls()).toHaveLength(2);
     expect(harness.setting(SETTING_STATUS)).toBe(STATUS_ACTIVE);
+  });
+
+  it('schedules a retry timer for failed snapshots and clears it on disable', async () => {
+    const timers: Array<{ id: number; fn: () => void; ms: number }> = [];
+    let nextId = 0;
+    const harness = createHarness({
+      currentItem: makeQueueItem('q1'),
+      playback: PLAYING,
+    });
+    harness.state.failSet = new Error('Discord app not reachable');
+    const plugin = createMobileRpcPlugin({
+      now: () => harness.state.nowMs,
+      setTimer: (fn, ms) => {
+        nextId += 1;
+        timers.push({ id: nextId, fn, ms });
+        return nextId;
+      },
+      clearTimer: (id) => {
+        const index = timers.findIndex((timer) => timer.id === id);
+        if (index >= 0) {
+          timers.splice(index, 1);
+        }
+      },
+    });
+    await plugin.onEnable!(harness.api);
+    await harness.setEnabled(true);
+    await settle();
+
+    expect(harness.setCalls()).toHaveLength(1);
+    expect(timers).toHaveLength(1);
+    expect(timers[0].ms).toBe(RETRY_INTERVAL_MS);
+
+    // Timer fires after the backoff and retries the same snapshot.
+    harness.state.failSet = null;
+    harness.advance(RETRY_INTERVAL_MS);
+    const retry = timers.shift()!;
+    retry.fn();
+    await settle();
+    expect(harness.setCalls()).toHaveLength(2);
+    expect(harness.setting(SETTING_STATUS)).toBe(STATUS_ACTIVE);
+    expect(timers).toHaveLength(0);
+
+    // A new failure schedules a timer that is cleared when disabling.
+    harness.state.failSet = new Error('Discord app not reachable');
+    harness.advance(1_000);
+    harness.emitPlayback({ status: 'playing', seek: 120, duration: 225 });
+    await settle();
+    expect(timers).toHaveLength(1);
+    await harness.setEnabled(false);
+    await settle();
+    expect(timers).toHaveLength(0);
   });
 
   it('keeps clear errors visible and retries clear on cleanup', async () => {
