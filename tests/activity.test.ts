@@ -2,11 +2,9 @@ import { describe, expect, it } from 'vitest';
 
 import {
   buildNowPlayingSnapshot,
-  formatListeningSummary,
   isSamePresence,
   MAX_BUTTON_LABEL_LENGTH,
   MAX_BUTTON_URL_LENGTH,
-  MAX_LISTENING_SUMMARY_LENGTH,
   MAX_PRESENCE_TEXT_LENGTH,
   normalizePresenceButtons,
   pickTrackArtworkUrl,
@@ -145,7 +143,7 @@ describe('buildNowPlayingSnapshot', () => {
     expect(pickTrackArtworkUrl({ artwork: null })).toBeUndefined();
   });
 
-  it('adds validated artwork, buttons and listening stats to the snapshot', () => {
+  it('adds validated artwork, buttons and entity links to the snapshot', () => {
     const snapshot = buildNowPlayingSnapshot({
       track: {
         title: 'Song',
@@ -163,11 +161,9 @@ describe('buildNowPlayingSnapshot', () => {
         { label: 'Script', url: 'javascript:alert(1)' },
         { label: 'Duplicate', url: 'https://example.com/ignored-third' },
       ],
-      listeningStats: {
-        summary: '  1,250   plays  ',
-        totalPlays: 1250,
-        artistPlays: 12.9,
-      },
+      trackUrl: 'https://musicbrainz.org/search?query=release&type=release',
+      artistUrl: 'https://musicbrainz.org/search?query=artist&type=artist',
+      albumUrl: 'https://musicbrainz.org/search?query=release&type=release',
     });
 
     expect(snapshot).toMatchObject({
@@ -176,13 +172,11 @@ describe('buildNowPlayingSnapshot', () => {
         { label: 'Get Sonarium', url: 'https://sonariumapp.github.io/' },
         { label: 'y'.repeat(MAX_BUTTON_LABEL_LENGTH), url: 'https://example.com/two' },
       ],
-      listeningStats: {
-        summary: '1,250 plays',
-        totalPlays: 1250,
-        artistPlays: 12,
-      },
+      trackUrl: 'https://musicbrainz.org/search?query=release&type=release',
+      artistUrl: 'https://musicbrainz.org/search?query=artist&type=artist',
+      albumUrl: 'https://musicbrainz.org/search?query=release&type=release',
     });
-    expect('trackUrl' in snapshot!).toBe(false);
+    expect('listeningStats' in snapshot!).toBe(false);
 
     const truncated = buildNowPlayingSnapshot({
       track: { title: 'Song', artists: [] },
@@ -239,24 +233,7 @@ describe('buildNowPlayingSnapshot', () => {
   });
 });
 
-describe('listening summary and buttons helpers', () => {
-  it('takes the first line after the first colon and clamps to 64 chars', () => {
-    expect(
-      formatListeningSummary(
-        'All time: 1,250 plays · 42 artists\nTop artist: New Order',
-      ),
-    ).toBe('1,250 plays · 42 artists');
-    expect(formatListeningSummary('No colon summary\nSecond line')).toBe(
-      'No colon summary',
-    );
-    expect(formatListeningSummary('Summary:\nFallback line')).toBeUndefined();
-    expect(formatListeningSummary('  \n  ')).toBeUndefined();
-    expect(formatListeningSummary(null)).toBeUndefined();
-    expect(formatListeningSummary(`All time: ${'x'.repeat(100)}`)).toHaveLength(
-      MAX_LISTENING_SUMMARY_LENGTH,
-    );
-  });
-
+describe('button helpers', () => {
   it('filters invalid and extra buttons', () => {
     expect(
       normalizePresenceButtons([
@@ -324,13 +301,14 @@ describe('isSamePresence', () => {
     );
   });
 
-  it('detects artwork, button, track link and listening-stats changes', () => {
+  it('detects artwork, button and entity link changes', () => {
     const withExtras: DiscordPresenceSnapshot = {
       ...playing,
       artworkUrl: 'https://cdn.example.invalid/art.jpg',
-      trackUrl: 'https://sonarium.example/track/1',
+      trackUrl: 'https://musicbrainz.org/search?query=release&type=release',
+      artistUrl: 'https://musicbrainz.org/search?query=artist&type=artist',
+      albumUrl: 'https://musicbrainz.org/search?query=release&type=release',
       buttons: [{ label: 'Get Sonarium', url: 'https://sonariumapp.github.io/' }],
-      listeningStats: { summary: '1,250 plays' },
     };
     expect(isSamePresence(withExtras, { ...withExtras })).toBe(true);
     expect(
@@ -354,13 +332,13 @@ describe('isSamePresence', () => {
     expect(
       isSamePresence(withExtras, {
         ...withExtras,
-        listeningStats: { summary: '1,251 plays' },
+        artistUrl: undefined,
       }),
     ).toBe(false);
     expect(
       isSamePresence(withExtras, {
         ...withExtras,
-        listeningStats: undefined,
+        albumUrl: 'https://musicbrainz.org/search?query=other&type=release',
       }),
     ).toBe(false);
   });

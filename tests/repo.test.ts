@@ -27,7 +27,7 @@ describe('repository', () => {
   it('has a valid sonarium plugin manifest', () => {
     const manifest = JSON.parse(read('package.json'));
     expect(manifest.name).toBe(PLUGIN_ID);
-    expect(manifest.version).toBe('0.2.1');
+    expect(manifest.version).toBe('0.2.2');
     expect(manifest.license).toBe('AGPL-3.0-only');
     expect(manifest.main).toBe('src/index.ts');
     expect(manifest.nuclear.displayName).toBe('Sonarium Mobile RPC');
@@ -37,7 +37,6 @@ describe('repository', () => {
       DISCORD_PRESENCE_PERMISSION,
       'playback',
       'queue',
-      'history',
       'network:fluxer.com,*.fluxer.com,fluxer.app,api.fluxer.app,api.stoat.chat',
     ]);
     expect(manifest.nuclear.permissions).not.toContain('network');
@@ -74,6 +73,7 @@ describe('repository', () => {
     expect(files).toContain('src/providers/fluxer.ts');
     expect(files).toContain('src/providers/stoat.ts');
     expect(files).toContain('src/orp.ts');
+    expect(files).toContain('src/links.ts');
     for (const file of files) {
       const source = read(file).replace(/\.Http\.fetch\s*\(/g, '.Http.__hostFetch(');
       for (const [pattern, label] of FORBIDDEN_SOURCE) {

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { NuclearPluginAPI, PlaybackState } from '@nuclearplayer/plugin-sdk';
 
 import { HOST_UNSUPPORTED_MESSAGE } from '../src/discord';
+import { buildPresenceLinks } from '../src/links';
 import {
   createMobileRpcPlugin,
   DEFAULT_BUTTON_LABEL,
@@ -15,10 +16,10 @@ import {
   SETTING_BUTTON_URL,
   SETTING_ENABLED,
   SETTING_ENDPOINT,
+  SETTING_LINK_SERVICE,
   SETTING_FLUXER_ENABLED,
   SETTING_FLUXER_STATUS,
   SETTING_FLUXER_TOKEN,
-  SETTING_SHARE_STATS,
   SETTING_STATUS,
   SETTING_STOAT_ENABLED,
   SETTING_STOAT_STATUS,
@@ -40,6 +41,7 @@ import {
 } from './helpers';
 
 const PLAYING: PlaybackState = { status: 'playing', seek: 30, duration: 225 };
+const defaultLinks = () => buildPresenceLinks(makeTrack() as never, 'musicbrainz');
 const ALLOWED_WIDGETS = ['toggle', 'text', 'password', 'textarea', 'info', 'select'];
 
 const setup = async (options: FakeOptions = {}) => {
@@ -69,11 +71,11 @@ describe('settings and diagnostics', () => {
       SETTING_ENABLED,
       SETTING_STATUS,
       SETTING_ENDPOINT,
-      SETTING_SHARE_STATS,
       SETTING_BUTTON_LABEL,
       SETTING_BUTTON_URL,
       SETTING_BUTTON2_LABEL,
       SETTING_BUTTON2_URL,
+      SETTING_LINK_SERVICE,
       SETTING_FLUXER_ENABLED,
       SETTING_FLUXER_TOKEN,
       SETTING_FLUXER_STATUS,
@@ -91,12 +93,12 @@ describe('settings and diagnostics', () => {
     });
     expect(
       harness.state.definitions.find(
-        (definition) => definition.id === SETTING_SHARE_STATS,
+        (definition) => definition.id === SETTING_LINK_SERVICE,
       ),
     ).toMatchObject({
-      kind: 'boolean',
-      default: true,
-      widget: { type: 'toggle' },
+      kind: 'enum',
+      default: 'musicbrainz',
+      widget: { type: 'select' },
     });
     expect(
       harness.state.definitions.find(
@@ -297,7 +299,7 @@ describe('playback transitions', () => {
       artist: 'New Order',
       album: 'Power, Corruption & Lies',
       buttons: [{ label: DEFAULT_BUTTON_LABEL, url: DEFAULT_BUTTON_URL }],
-      listeningStats: { summary: '1,250 plays' },
+      ...defaultLinks(),
       isPlaying: true,
       positionSeconds: 30,
       durationSeconds: 225,
@@ -335,7 +337,7 @@ describe('playback transitions', () => {
       artist: 'New Order',
       album: 'Power, Corruption & Lies',
       buttons: [{ label: DEFAULT_BUTTON_LABEL, url: DEFAULT_BUTTON_URL }],
-      listeningStats: { summary: '1,250 plays' },
+      ...defaultLinks(),
       isPlaying: false,
       positionSeconds: 121,
       durationSeconds: 225,
@@ -407,7 +409,7 @@ describe('playback transitions', () => {
 });
 
 describe('presence extras', () => {
-  it('includes valid track artwork, buttons and listening stats', async () => {
+  it('includes valid track artwork, buttons and entity links without listening stats', async () => {
     const harness = createHarness({
       currentItem: makeQueueItem(
         'q1',
@@ -421,8 +423,6 @@ describe('presence extras', () => {
         }),
       ),
       playback: PLAYING,
-      historySummary:
-        'All time: 1,250 plays · 42 artists\nTop artist: New Order',
     });
     const plugin = createMobileRpcPlugin({ now: () => harness.state.nowMs });
     await plugin.onEnable!(harness.api);
@@ -436,11 +436,10 @@ describe('presence extras', () => {
     expect(snapshot.buttons).toEqual([
       { label: DEFAULT_BUTTON_LABEL, url: DEFAULT_BUTTON_URL },
     ]);
-    expect(snapshot.listeningStats).toEqual({
-      summary: '1,250 plays · 42 artists',
-    });
-    expect(harness.state.historyCalls).toEqual([{ period: 'all', limit: 1 }]);
-    expect('trackUrl' in snapshot).toBe(false);
+    expect('listeningStats' in snapshot).toBe(false);
+    expect(snapshot.trackUrl).toBe(snapshot.albumUrl);
+    expect(snapshot.artistUrl).toContain('musicbrainz.org');
+    expect(snapshot.albumUrl).toContain('musicbrainz.org');
     expect(harness.setting(SETTING_STATUS)).toBe(STATUS_ACTIVE);
   });
 
@@ -515,53 +514,31 @@ describe('presence extras', () => {
     expect(harness.setting(SETTING_STATUS)).toBe(STATUS_ACTIVE);
   });
 
-  it('respects the stats toggle and ignores History errors silently', async () => {
+  it('switches entity links between MusicBrainz, Discogs and off', async () => {
     const { harness } = await startPlaying();
-    expect(harness.setCalls()[0].listeningStats).toEqual({
-      summary: '1,250 plays',
-    });
-    const callsBefore = harness.state.historyCalls.length;
+    const first = harness.setCalls()[0];
+    expect(first.trackUrl).toBe(first.albumUrl);
+    expect(first.artistUrl).toContain('musicbrainz.org');
 
-    await harness.api.Settings.set(SETTING_SHARE_STATS, false);
+    await harness.api.Settings.set(SETTING_LINK_SERVICE, 'discogs');
     await settle();
-    expect(
-      'listeningStats' in (harness.setCalls().at(-1) ?? {}),
-    ).toBe(false);
-    expect(harness.state.historyCalls.length).toBe(callsBefore);
+    const discogs = harness.setCalls().at(-1)!;
+    expect(discogs.artistUrl).toContain('discogs.com/search/');
+    expect(discogs.albumUrl).toContain('discogs.com/search/');
+    expect(discogs.trackUrl).toBe(discogs.albumUrl);
+    expect('listeningStats' in discogs).toBe(false);
+
+    await harness.api.Settings.set(SETTING_LINK_SERVICE, 'off');
+    await settle();
+    const off = harness.setCalls().at(-1)!;
+    expect('artistUrl' in off).toBe(false);
+    expect('albumUrl' in off).toBe(false);
+    expect('trackUrl' in off).toBe(false);
+
+    await harness.api.Settings.set(SETTING_LINK_SERVICE, 'not-a-service');
+    await settle();
+    expect(harness.setCalls().at(-1)?.artistUrl).toContain('musicbrainz.org');
     expect(harness.setting(SETTING_STATUS)).toBe(STATUS_ACTIVE);
-
-    const failing = createHarness({
-      currentItem: makeQueueItem('q1'),
-      playback: PLAYING,
-      failHistory: new Error('history unavailable'),
-    });
-    const failingPlugin = createMobileRpcPlugin({
-      now: () => failing.state.nowMs,
-    });
-    await failingPlugin.onEnable!(failing.api);
-    await failing.setEnabled(true);
-    await settle();
-    expect(failing.setCalls()).toHaveLength(1);
-    expect('listeningStats' in failing.setCalls()[0]).toBe(false);
-    expect(failing.setting(SETTING_STATUS)).toBe(STATUS_ACTIVE);
-    expect(failing.state.logs.some((entry) => entry.level === 'warn')).toBe(
-      false,
-    );
-
-    const missing = createHarness({
-      currentItem: makeQueueItem('q1'),
-      playback: PLAYING,
-      historyMissing: true,
-    });
-    const missingPlugin = createMobileRpcPlugin({
-      now: () => missing.state.nowMs,
-    });
-    await missingPlugin.onEnable!(missing.api);
-    await missing.setEnabled(true);
-    await settle();
-    expect(missing.setCalls()).toHaveLength(1);
-    expect('listeningStats' in missing.setCalls()[0]).toBe(false);
-    expect(missing.setting(SETTING_STATUS)).toBe(STATUS_ACTIVE);
   });
 
   it('reports ownership informationally and never shows an ownership error', async () => {

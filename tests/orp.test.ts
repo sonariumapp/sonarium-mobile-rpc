@@ -14,7 +14,6 @@ const snapshot: DiscordPresenceSnapshot = {
   artworkUrl: 'https://cdn.example.invalid/art.jpg',
   trackUrl: 'https://sonarium.example/track/1',
   buttons: [{ label: 'Get Sonarium', url: 'https://sonariumapp.github.io/' }],
-  listeningStats: { summary: '1,250 plays' },
   isPlaying: true,
   positionSeconds: 30,
   durationSeconds: 225.9,
