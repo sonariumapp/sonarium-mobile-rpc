@@ -344,7 +344,7 @@ describe('playback transitions', () => {
     });
     expect(harness.setting(SETTING_STATUS)).toBe(STATUS_PAUSED);
     expect(STATUS_PAUSED).toBe(
-      'Paused — showing a fixed elapsed/remaining time.',
+      'Paused — presence kept without timers.',
     );
 
     // Resume recomputes startedAt from the current position.
