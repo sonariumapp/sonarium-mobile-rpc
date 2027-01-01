@@ -406,6 +406,36 @@ describe('playback transitions', () => {
     expect(harness.clearCalls()).toBe(0);
     expect(harness.setting(SETTING_STATUS)).toBe(STATUS_WAITING);
   });
+
+  it('clears presence while the current queue item is loading', async () => {
+    const { harness } = await startPlaying();
+    expect(harness.setCalls()).toHaveLength(1);
+
+    harness.setCurrentItem({
+      ...makeQueueItem('q2', makeTrack({ title: 'Temptation' })),
+      status: 'loading',
+    } as never);
+    await settle();
+
+    expect(harness.clearCalls()).toBe(1);
+    expect(harness.setting(SETTING_STATUS)).toBe(STATUS_WAITING);
+
+    harness.setCurrentItem(
+      makeQueueItem(
+        'q2',
+        makeTrack({ title: 'Temptation', album: { title: 'Substance' } }),
+      ),
+    );
+    await settle();
+
+    expect(harness.setCalls()).toHaveLength(2);
+    expect(harness.setCalls()[1]).toMatchObject({
+      title: 'Temptation',
+      artist: 'New Order',
+      isPlaying: true,
+    });
+    expect(harness.setting(SETTING_STATUS)).toBe(STATUS_ACTIVE);
+  });
 });
 
 describe('presence extras', () => {

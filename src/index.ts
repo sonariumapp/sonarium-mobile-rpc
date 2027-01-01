@@ -791,11 +791,15 @@ export const createMobileRpcPlugin = (
     }
 
     const nowSeconds = Math.floor(now() / 1000);
-    const baseSnapshot = buildNowPlayingSnapshot({
-      track: currentItem?.track,
-      playback,
-      nowSeconds,
-    });
+    const itemStatus = (currentItem as { status?: unknown } | undefined)?.status;
+    const trackReady = currentItem?.track && itemStatus !== 'loading';
+    const baseSnapshot = trackReady
+      ? buildNowPlayingSnapshot({
+          track: currentItem?.track,
+          playback,
+          nowSeconds,
+        })
+      : null;
     if (!baseSnapshot) {
       notifyProviders(null);
       if (discordNow) {
@@ -807,13 +811,15 @@ export const createMobileRpcPlugin = (
     if (run !== lifecycle || !active) {
       return;
     }
-    const snapshot = buildNowPlayingSnapshot({
-      track: currentItem?.track,
-      playback,
-      nowSeconds,
-      buttons: currentButtons(),
-      ...links,
-    });
+    const snapshot = trackReady
+      ? buildNowPlayingSnapshot({
+          track: currentItem?.track,
+          playback,
+          nowSeconds,
+          buttons: currentButtons(),
+          ...links,
+        })
+      : null;
     if (!snapshot) {
       notifyProviders(null);
       if (discordNow) {
